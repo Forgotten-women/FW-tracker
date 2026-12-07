@@ -374,8 +374,8 @@ function renderDay() {
   const progressSecs = (dayView.progressMinutes || 0) * 60 + extra;
   const pct = target > 0 ? Math.min(100, Math.round((progressSecs / (target * 60)) * 100)) : 0;
   let remMins = target > 0 ? Math.max(0, Math.ceil((target * 60 - progressSecs) / 60)) : 0;
-  const shiftEndedByTime = Boolean(dayView.shiftEndAt && Date.now() >= dayView.shiftEndAt);
-  if (dayView.shiftEndAt) {
+  const shiftEndedByTime = Boolean(!dayView.flexibleHours && dayView.shiftEndAt && Date.now() >= dayView.shiftEndAt);
+  if (!dayView.flexibleHours && dayView.shiftEndAt) {
     const minsUntilCutoff = Math.max(0, Math.ceil((dayView.shiftEndAt - Date.now()) / 60000));
     remMins = Math.min(remMins, minsUntilCutoff);
   }

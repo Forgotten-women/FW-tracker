@@ -1384,6 +1384,8 @@ export const api = {
         workMode: 'IN_OFFICE' | 'REMOTE' | 'HYBRID';
         remoteAllowed: boolean;
         overtimeCounted: boolean;
+        flexibleHours?: boolean;
+        flexibleTargetMinutes?: number | null;
         schedule: {
           patternId: string;
           patternName: string;
@@ -1394,6 +1396,8 @@ export const api = {
           dayEquivalentMinutes: number;
           workingDays: string;
           overtimeCounted: boolean;
+          flexibleHours?: boolean;
+          flexibleTargetMinutes?: number | null;
         };
       };
     }>(`/api/shifts/assign/${encodeURIComponent(employeeId)}`),
@@ -1406,6 +1410,8 @@ export const api = {
       workMode?: 'IN_OFFICE' | 'REMOTE' | 'HYBRID';
       remoteAllowed?: boolean;
       overtimeCounted?: boolean;
+      flexibleHours?: boolean;
+      flexibleTargetMinutes?: number | null;
     }
   ) =>
     request<{
@@ -1416,6 +1422,8 @@ export const api = {
         workMode: 'IN_OFFICE' | 'REMOTE' | 'HYBRID';
         remoteAllowed: boolean;
         overtimeCounted: boolean;
+        flexibleHours?: boolean;
+        flexibleTargetMinutes?: number | null;
         schedule: any;
       };
     }>(`/api/shifts/assign/${encodeURIComponent(employeeId)}`, {

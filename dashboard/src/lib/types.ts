@@ -49,6 +49,8 @@ export interface DayView {
   overtimeMinutes: number;
   overtimeCounted?: boolean;
   countedOvertimeMinutes?: number;
+  flexibleHours?: boolean;
+  flexibleTargetMinutes?: number | null;
   onBreak: boolean;
   onLeave: boolean;
   isWorkingDay: boolean;
@@ -99,6 +101,8 @@ export interface EmployeeDay {
   overtimeMinutes?: number;
   overtimeCounted?: boolean;
   countedOvertimeMinutes?: number;
+  flexibleHours?: boolean;
+  flexibleTargetMinutes?: number | null;
 }
 
 export interface Movement {

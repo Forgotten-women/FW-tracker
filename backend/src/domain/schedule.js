@@ -56,7 +56,7 @@ function invalidate() {
   defaultPatternCache = null;
 }
 
-const selectEmployeeDetails = db.prepare('SELECT office_id, overtime_counted FROM employees WHERE id = ?');
+const selectEmployeeDetails = db.prepare('SELECT office_id, overtime_counted, flexible_hours, flexible_target_minutes FROM employees WHERE id = ?');
 const selectEmployeeOffice = selectEmployeeDetails;
 
 const selectCalendarDay = db.prepare(
@@ -146,6 +146,8 @@ async function resolve(employeeId, dateKey = T.dateKey()) {
   const empDetails = await selectEmployeeDetails.get(employeeId);
   const officeId = row?.office_id || empDetails?.office_id || null;
   const overtimeCounted = Boolean(empDetails?.overtime_counted === 1 || empDetails?.overtime_counted === true || empDetails?.overtime_counted === '1');
+  const flexibleHours = Boolean(empDetails?.flexible_hours === 1 || empDetails?.flexible_hours === true || empDetails?.flexible_hours === '1');
+  const flexibleTargetMinutes = flexibleHours ? (Number(empDetails?.flexible_target_minutes) || dayEquivalentMinutes || 480) : null;
 
   // 1. Designated Bank / Public Holidays (Organisation-wide policy: 5 approved days)
   const bankHoliday = await holidays.isBankHoliday(dateKey);
@@ -168,6 +170,8 @@ async function resolve(employeeId, dateKey = T.dateKey()) {
       graceMinutes,
       officeId,
       overtimeCounted,
+      flexibleHours,
+      flexibleTargetMinutes,
       scheduledStartAt: T.wallClockToEpoch(dateKey, startTime),
       scheduledEndAt: T.wallClockToEpoch(dateKey, endTime),
       latestOnTimeAt: T.wallClockToEpoch(dateKey, startTime) + graceMinutes * 60000 + 59999,
@@ -203,6 +207,8 @@ async function resolve(employeeId, dateKey = T.dateKey()) {
     workingDays: pattern?.working_days || 'mon,tue,wed,thu,fri',
     officeId: officeId || null,
     overtimeCounted,
+    flexibleHours,
+    flexibleTargetMinutes,
 
     // Absolute instants, so callers never re-derive them and risk disagreeing.
     scheduledStartAt: T.wallClockToEpoch(dateKey, startTime),

@@ -393,13 +393,19 @@ function buildDayView({
   const dayEnd = T.endOfDay(dateKey);
   const isToday = nowMs >= dayStart && nowMs < dayEnd;
   const shift = s.isWorkingDay && s.scheduledStartAt && s.scheduledEndAt;
-  const targetMinutes = shift ? toMinutes(s.scheduledEndAt - s.scheduledStartAt) : 0;
+  const flexibleHours = Boolean(s.flexibleHours);
+  const shiftLengthMinutes = shift ? toMinutes(s.scheduledEndAt - s.scheduledStartAt) : 0;
+  const targetMinutes = shift
+    ? (flexibleHours ? (Number(s.flexibleTargetMinutes) || s.dayEquivalentMinutes || 480) : shiftLengthMinutes)
+    : 0;
   const permittedBreakMinutes = Number(s.permittedBreakMinutes ?? 30);
   const clockOutAt = manualOut ? Number(manualOut.occurred_at) : null;
 
   // The window worked time is counted in.
-  const winStart = shift ? s.scheduledStartAt : dayStart;
-  let winEnd = Math.min(shift ? s.scheduledEndAt : dayEnd, nowMs);
+  // Flexible-hours employees can work extra hours anytime in the day (00:00-23:59);
+  // regular employees are clipped to their scheduled shift window.
+  const winStart = (shift && !flexibleHours) ? s.scheduledStartAt : dayStart;
+  let winEnd = Math.min((shift && !flexibleHours) ? s.scheduledEndAt : dayEnd, nowMs);
   if (clockOutAt) winEnd = Math.min(winEnd, clockOutAt);
 
   const sessions = mergeIntervals((presence.sessions || []).map(x => [Number(x.start), Number(x.end)]));
@@ -463,7 +469,7 @@ function buildDayView({
   const presentNow = presence.status === 'IN_OFFICE' || presence.status === 'GRACE_PERIOD';
   const counting = Boolean(
     isToday && shift && !onLeave && !clockOutAt && !onBreak && !idleNow && presentNow
-    && nowMs >= s.scheduledStartAt && nowMs < s.scheduledEndAt,
+    && (flexibleHours || (nowMs >= s.scheduledStartAt && nowMs < s.scheduledEndAt)),
   );
 
   const checkInAt = manualIn ? Number(manualIn.occurred_at) : (presence.firstInAt || null);
@@ -499,6 +505,8 @@ function buildDayView({
     remainingMinutes,
     overtimeMinutes,
     overtimeCounted: Boolean(s.overtimeCounted),
+    flexibleHours,
+    flexibleTargetMinutes: flexibleHours ? targetMinutes : null,
     onBreak,
     onLeave: Boolean(onLeave),
     isWorkingDay: Boolean(s.isWorkingDay),

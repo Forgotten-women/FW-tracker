@@ -387,6 +387,8 @@ export function EmployeeDetailDrawer({ employee, onClose, onOpenPairing, onRefre
   const [customGraceMinutes, setCustomGraceMinutes] = useState<number>(10);
   const [customWorkingDays, setCustomWorkingDays] = useState<string>('mon,tue,wed,thu,fri');
   const [overtimeCounted, setOvertimeCounted] = useState<boolean>(false);
+  const [flexibleHours, setFlexibleHours] = useState<boolean>(false);
+  const [flexibleTargetHours, setFlexibleTargetHours] = useState<number>(8);
   const [selectedWorkMode, setSelectedWorkMode] = useState<'IN_OFFICE' | 'REMOTE' | 'HYBRID'>('IN_OFFICE');
   const [shiftsLoading, setShiftsLoading] = useState(false);
   const [savingShift, setSavingShift] = useState(false);
@@ -413,6 +415,12 @@ export function EmployeeDetailDrawer({ employee, onClose, onOpenPairing, onRefre
           ? assign.overtimeCounted
           : Boolean(prof?.overtimeCounted);
         setOvertimeCounted(isOt);
+        const isFlex = assign?.flexibleHours !== undefined
+          ? Boolean(assign.flexibleHours)
+          : Boolean(assign?.schedule?.flexibleHours);
+        setFlexibleHours(isFlex);
+        const flexMins = assign?.flexibleTargetMinutes ?? assign?.schedule?.flexibleTargetMinutes;
+        setFlexibleTargetHours(flexMins ? Math.round((Number(flexMins) / 60) * 100) / 100 : 8);
 
         const schedule = assign?.schedule || prof?.schedule;
         const patId = schedule?.patternId;
@@ -450,6 +458,8 @@ export function EmployeeDetailDrawer({ employee, onClose, onOpenPairing, onRefre
         workMode: selectedWorkMode,
         remoteAllowed: selectedWorkMode === 'REMOTE' || selectedWorkMode === 'HYBRID',
         overtimeCounted,
+        flexibleHours,
+        flexibleTargetMinutes: flexibleHours ? Math.round((Number(flexibleTargetHours) || 8) * 60) : null,
       };
 
       if (shiftSelectionMode === 'CUSTOM') {
@@ -2065,6 +2075,75 @@ export function EmployeeDetailDrawer({ employee, onClose, onOpenPairing, onRefre
                           <span className="h-2 w-2 rounded-full bg-slate-500 shrink-0 mt-1.5" />
                           <span>
                             <strong>Standard Shift Only:</strong> Hours worked past shift end are recorded in presence logs for audit and visibility, but will <em>not</em> be credited as compensable overtime.
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 3b. Individual Flexible Extra Hours Policy Card */}
+                  <div className="p-4.5 rounded-xl bg-slate-900/80 border border-white/10 space-y-3">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <div>
+                        <h5 className="text-xs font-bold text-white flex items-center gap-2">
+                          <TimerIcon className="h-4 w-4 text-sky-400" /> Flexible Extra Hours
+                        </h5>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          Core shift enforces punctuality/deficit, while extra hours worked anytime in the day count toward the daily target.
+                        </p>
+                      </div>
+
+                      <label className="relative inline-flex items-center cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={flexibleHours}
+                          onChange={(e) => setFlexibleHours(e.target.checked)}
+                          className="sr-only peer"
+                        />
+                        <div className="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-sky-500 shadow-inner" />
+                        <span className="ml-2 text-xs font-bold">
+                          {flexibleHours ? (
+                            <span className="text-sky-400 font-bold">Flexible Enabled</span>
+                          ) : (
+                            <span className="text-slate-500">Fixed Shift Only</span>
+                          )}
+                        </span>
+                      </label>
+                    </div>
+
+                    {flexibleHours && (
+                      <div className="flex items-center gap-3 pt-1">
+                        <label className="text-[11px] font-semibold text-slate-300">
+                          Total Daily Target (hours)
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={16}
+                          step={0.5}
+                          value={flexibleTargetHours}
+                          onChange={(e) => setFlexibleTargetHours(Number(e.target.value) || 8)}
+                          className="w-24 rounded-lg border border-white/15 bg-slate-950 px-2.5 py-1.5 text-xs font-mono text-white focus:border-sky-400 focus:outline-none"
+                        />
+                        <span className="text-[11px] text-slate-400">
+                          ({Math.round((Number(flexibleTargetHours) || 8) * 60)}m total)
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="p-3 rounded-lg bg-slate-950/60 border border-white/5 text-[11px] text-slate-300 leading-relaxed">
+                      {flexibleHours ? (
+                        <div className="flex items-start gap-2 text-sky-300">
+                          <CheckCircleIcon className="h-4 w-4 shrink-0 text-sky-400 mt-0.5" />
+                          <span>
+                            <strong>Core + Flexible Active:</strong> Late arrival and early departure are still checked on the core shift window ({customStartTime}–{customEndTime}), while active work anywhere in the day counts toward {flexibleTargetHours}h without adding deficit for flexible hours.
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="flex items-start gap-2 text-slate-400">
+                          <span className="h-2 w-2 rounded-full bg-slate-500 shrink-0 mt-1.5" />
+                          <span>
+                            <strong>Standard Fixed Window:</strong> Only work inside the scheduled shift window counts toward the daily target.
                           </span>
                         </div>
                       )}

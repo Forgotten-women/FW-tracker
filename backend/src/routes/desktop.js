@@ -69,13 +69,15 @@ function shiftProgress(sched, workedMinutes, excessBreakMinutes = 0) {
   // time excluding the break (7h 30m here), so it can't be used on its own.
   const shiftLength = sched && sched.scheduledEndAt && sched.scheduledStartAt
     ? Math.round((sched.scheduledEndAt - sched.scheduledStartAt) / 60000) : 0;
-  const target = shiftLength > 0
-    ? shiftLength
-    : (Number(sched && sched.dayEquivalentMinutes) || 450) + (Number(sched && sched.permittedBreakMinutes) || 30);
+  const target = (sched && sched.flexibleHours && sched.flexibleTargetMinutes)
+    ? Number(sched.flexibleTargetMinutes)
+    : (shiftLength > 0
+      ? shiftLength
+      : (Number(sched && sched.dayEquivalentMinutes) || 450) + (Number(sched && sched.permittedBreakMinutes) || 30));
   const excess = Math.max(0, Math.round(Number(excessBreakMinutes) || 0));
   const credited = Math.max(0, (Number(workedMinutes) || 0) - excess);
   let remaining = Math.max(0, target - credited);
-  if (sched && sched.scheduledEndAt) {
+  if (sched && sched.scheduledEndAt && !sched.flexibleHours) {
     const minsUntilCutoff = Math.max(0, Math.ceil((sched.scheduledEndAt - Date.now()) / 60000));
     remaining = Math.min(remaining, minsUntilCutoff);
   }
@@ -98,7 +100,7 @@ function shiftProgress(sched, workedMinutes, excessBreakMinutes = 0) {
 function shiftFromDay(day, sched) {
   if (!day) return shiftProgress(sched, 0);
   let remaining = day.remainingMinutes;
-  if (day.shiftEndAt && day.asOf) {
+  if (!day.flexibleHours && day.shiftEndAt && day.asOf) {
     const minsUntilCutoff = Math.max(0, Math.ceil((day.shiftEndAt - day.asOf) / 60000));
     remaining = Math.min(remaining, minsUntilCutoff);
   }

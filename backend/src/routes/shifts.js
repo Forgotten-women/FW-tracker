@@ -212,7 +212,7 @@ router.get('/assign/:employeeId', async (req, res) => {
   const nowMs = T.now();
   const dateKey = T.dateKey(nowMs);
 
-  const emp = await db.prepare('SELECT id, name, work_mode, remote_allowed, overtime_counted FROM employees WHERE id = ?').get(employeeId);
+  const emp = await db.prepare('SELECT id, name, work_mode, remote_allowed, overtime_counted, flexible_hours, flexible_target_minutes FROM employees WHERE id = ?').get(employeeId);
   if (!emp) {
     return res.status(404).json({ status: 'ERROR', message: 'Employee not found.' });
   }
@@ -226,6 +226,8 @@ router.get('/assign/:employeeId', async (req, res) => {
       workMode: emp.work_mode || 'IN_OFFICE',
       remoteAllowed: Boolean(emp.remote_allowed),
       overtimeCounted: Boolean(emp.overtime_counted === 1 || emp.overtime_counted === true || emp.overtime_counted === '1'),
+      flexibleHours: Boolean(emp.flexible_hours === 1 || emp.flexible_hours === true || emp.flexible_hours === '1'),
+      flexibleTargetMinutes: emp.flexible_target_minutes ? Number(emp.flexible_target_minutes) : null,
       schedule: {
         patternId: resolved.patternId,
         patternName: resolved.patternName,
@@ -236,6 +238,8 @@ router.get('/assign/:employeeId', async (req, res) => {
         dayEquivalentMinutes: resolved.dayEquivalentMinutes,
         workingDays: resolved.workingDays || 'mon,tue,wed,thu,fri',
         overtimeCounted: Boolean(resolved.overtimeCounted),
+        flexibleHours: Boolean(resolved.flexibleHours),
+        flexibleTargetMinutes: resolved.flexibleTargetMinutes || null,
       },
     },
   });
@@ -246,12 +250,14 @@ router.get('/assign/:employeeId', async (req, res) => {
 // ---------------------------------------------------------------------------
 router.put('/assign/:employeeId', async (req, res) => {
   const { employeeId } = req.params;
-  const { workingPatternId, customShift, workMode, remoteAllowed, overtimeCounted } = req.body;
+  const { workingPatternId, customShift, workMode, remoteAllowed, overtimeCounted, flexibleHours, flexibleTargetMinutes } = req.body;
 
-  // Ensure column exists
+  // Ensure columns exist
   await db.prepare('ALTER TABLE employees ADD COLUMN IF NOT EXISTS overtime_counted BIGINT NOT NULL DEFAULT 0').run().catch(() => {});
+  await db.prepare('ALTER TABLE employees ADD COLUMN IF NOT EXISTS flexible_hours INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
+  await db.prepare('ALTER TABLE employees ADD COLUMN IF NOT EXISTS flexible_target_minutes INTEGER').run().catch(() => {});
 
-  const emp = await db.prepare('SELECT id, name, work_mode, remote_allowed, overtime_counted FROM employees WHERE id = ?').get(employeeId);
+  const emp = await db.prepare('SELECT id, name, work_mode, remote_allowed, overtime_counted, flexible_hours, flexible_target_minutes FROM employees WHERE id = ?').get(employeeId);
   if (!emp) {
     return res.status(404).json({ status: 'ERROR', message: 'Employee not found.' });
   }
@@ -327,6 +333,15 @@ router.put('/assign/:employeeId', async (req, res) => {
     const newOvertimeCounted = overtimeCounted !== undefined
       ? (overtimeCounted ? 1 : 0)
       : (emp.overtime_counted !== undefined ? Number(emp.overtime_counted) : 0);
+    const newFlexibleHours = flexibleHours !== undefined
+      ? (flexibleHours ? 1 : 0)
+      : (emp.flexible_hours !== undefined ? Number(emp.flexible_hours) : 0);
+    const rawFlexTarget = flexibleTargetMinutes !== undefined
+      ? Number(flexibleTargetMinutes)
+      : (emp.flexible_target_minutes !== undefined && emp.flexible_target_minutes !== null ? Number(emp.flexible_target_minutes) : 480);
+    const newFlexibleTargetMinutes = newFlexibleHours
+      ? Math.max(60, Math.min(960, Math.round(rawFlexTarget || 480)))
+      : null;
 
     await tx(async () => {
       // 1. Update working_pattern_id on active employment record
@@ -349,15 +364,17 @@ router.put('/assign/:employeeId', async (req, res) => {
         }
       }
 
-      // 2. Update work_mode, remote_allowed, and overtime_counted on employees
+      // 2. Update work_mode, remote_allowed, overtime_counted, and flexible_hours on employees
       await db.prepare(`
         UPDATE employees
         SET work_mode = ?,
             remote_allowed = ?,
             overtime_counted = ?,
+            flexible_hours = ?,
+            flexible_target_minutes = ?,
             updated_at = ?
         WHERE id = ?
-      `).run(newWorkMode, newRemoteAllowed, newOvertimeCounted, nowMs, employeeId);
+      `).run(newWorkMode, newRemoteAllowed, newOvertimeCounted, newFlexibleHours, newFlexibleTargetMinutes, nowMs, employeeId);
 
       await audit({
         actor: req.auth.user ? req.auth.user.username : 'HR',
@@ -369,6 +386,8 @@ router.put('/assign/:employeeId', async (req, res) => {
           workMode: newWorkMode,
           remoteAllowed: newRemoteAllowed,
           overtimeCounted: newOvertimeCounted,
+          flexibleHours: newFlexibleHours,
+          flexibleTargetMinutes: newFlexibleTargetMinutes,
           customShift: customShift || null,
         },
       });
@@ -390,6 +409,8 @@ router.put('/assign/:employeeId', async (req, res) => {
         workMode: newWorkMode,
         remoteAllowed: Boolean(newRemoteAllowed),
         overtimeCounted: Boolean(newOvertimeCounted),
+        flexibleHours: Boolean(newFlexibleHours),
+        flexibleTargetMinutes: newFlexibleTargetMinutes,
         schedule: {
           patternId: resolved.patternId,
           patternName: resolved.patternName,
@@ -400,6 +421,8 @@ router.put('/assign/:employeeId', async (req, res) => {
           dayEquivalentMinutes: resolved.dayEquivalentMinutes,
           workingDays: resolved.workingDays || 'mon,tue,wed,thu,fri',
           overtimeCounted: Boolean(resolved.overtimeCounted),
+          flexibleHours: Boolean(resolved.flexibleHours),
+          flexibleTargetMinutes: resolved.flexibleTargetMinutes || null,
         },
       },
     });
