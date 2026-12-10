@@ -134,6 +134,31 @@ function executor() {
 }
 
 // ---------------------------------------------------------------------------
+// Read-only connection retry
+// ---------------------------------------------------------------------------
+
+// Supabase's pooler can hand out a connection that sits on a read-only backend
+// (seen 2026-12-10: some fresh connections rejected every write while others
+// worked). Postgres refuses such a write up front with SQLSTATE 25006, so
+// nothing was executed and trying again is safe. A failed connection is
+// discarded by the pool (query) or by us (tx), so the retry gets a new one.
+const READ_ONLY_RETRY_DELAYS_MS = [100, 300, 800];
+const isReadOnlyError = err => Boolean(err) && err.code === '25006';
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function withReadOnlyRetry(fn) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (!isReadOnlyError(err) || attempt >= READ_ONLY_RETRY_DELAYS_MS.length) throw err;
+      console.warn(`[pg] read-only connection, retrying (${attempt + 1}/${READ_ONLY_RETRY_DELAYS_MS.length})`);
+      await pause(READ_ONLY_RETRY_DELAYS_MS[attempt]);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Placeholder translation
 // ---------------------------------------------------------------------------
 
@@ -292,7 +317,10 @@ class Statement {
 
   async query(params) {
     try {
-      return await executor().query(this.compiled.text, params);
+      // Inside a transaction the whole transaction is retried by tx(); a lone
+      // statement is retried here, on a fresh connection.
+      if (txContext.getStore()) return await executor().query(this.compiled.text, params);
+      return await withReadOnlyRetry(() => getPool().query(this.compiled.text, params));
     } catch (err) {
       // Without the statement, a Postgres error is nearly unactionable - it
       // names a column but not which of 390 statements used it.
@@ -341,7 +369,8 @@ function prepare(sql) {
 
 /** Run raw SQL with no parameters (schema application, maintenance). */
 async function exec(sql) {
-  await executor().query(sql);
+  if (txContext.getStore()) return void await txContext.getStore().query(sql);
+  await withReadOnlyRetry(() => getPool().query(sql));
 }
 
 // ---------------------------------------------------------------------------
@@ -373,18 +402,27 @@ async function tx(fn) {
     }
   }
 
-  const client = await getPool().connect();
-  try {
-    await client.query('BEGIN');
-    const result = await txContext.run(client, () => fn(client));
-    await client.query('COMMIT');
-    return result;
-  } catch (err) {
-    try { await client.query('ROLLBACK'); } catch { /* connection already gone */ }
-    throw err;
-  } finally {
-    client.release();
-  }
+  // Retried as a whole when a write is refused by a read-only connection: that
+  // connection rejects the first write, so nothing was committed and rolling
+  // back and re-running fn on a fresh connection is safe (fn must not do
+  // irreversible work outside the database before its first write).
+  return withReadOnlyRetry(async () => {
+    const client = await getPool().connect();
+    let discard = false;
+    try {
+      await client.query('BEGIN');
+      const result = await txContext.run(client, () => fn(client));
+      await client.query('COMMIT');
+      return result;
+    } catch (err) {
+      try { await client.query('ROLLBACK'); } catch { /* connection already gone */ }
+      if (isReadOnlyError(err)) discard = true;
+      throw err;
+    } finally {
+      // release(true) closes the connection instead of returning it to the pool.
+      client.release(discard);
+    }
+  });
 }
 
 async function close() {
