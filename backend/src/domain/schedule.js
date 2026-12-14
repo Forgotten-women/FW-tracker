@@ -60,15 +60,21 @@ const selectEmployeeDetails = db.prepare('SELECT office_id, overtime_counted, fl
 const selectEmployeeDetailsLegacy = db.prepare('SELECT office_id, overtime_counted FROM employees WHERE id = ?');
 const selectEmployeeOffice = selectEmployeeDetails;
 
+let hasFlexibleColumns = null;
+async function supportsFlexibleColumns() {
+  if (hasFlexibleColumns !== null) return hasFlexibleColumns;
+  const row = await db.prepare(
+    "SELECT 1 FROM information_schema.columns WHERE table_name = 'employees' AND column_name = 'flexible_hours' LIMIT 1"
+  ).get();
+  hasFlexibleColumns = Boolean(row);
+  return hasFlexibleColumns;
+}
+
 async function getEmployeeDetails(employeeId) {
-  try {
+  if (await supportsFlexibleColumns()) {
     return await selectEmployeeDetails.get(employeeId);
-  } catch (err) {
-    if (err && err.code === '42703') {
-      return await selectEmployeeDetailsLegacy.get(employeeId);
-    }
-    throw err;
   }
+  return await selectEmployeeDetailsLegacy.get(employeeId);
 }
 
 const selectCalendarDay = db.prepare(
