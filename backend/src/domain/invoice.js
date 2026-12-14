@@ -435,23 +435,6 @@ async function buildStatementUncached({ periodId, employeeId, maskBank = false, 
   const bank = emp.bank || {};
   const preparedBy = draft ? settings.prepared_by_default : await preparedByName(publishedBy, settings.prepared_by_default);
 
-  // Shortfall hours only apply if there was an actual shortfall deduction
-  let deductedShortfallMinutes = 0;
-  if (c.shortfall > 0) {
-    const deficitLines = money.lines.filter(l => l.type === 'ATTENDANCE_DEFICIT_DAY');
-    deductedShortfallMinutes = deficitLines.reduce((s, l) => {
-      if (l.days != null && Number(l.days) > 0) return s + Math.round(Number(l.days) * 480);
-      return s;
-    }, 0);
-    if (deductedShortfallMinutes === 0 && money.monthlySalary > 0) {
-      const daily = money.monthlySalary / (a.scheduledDays || 22);
-      deductedShortfallMinutes = Math.round((c.shortfall / daily) * 480);
-    }
-  }
-  const shortfallHours = (c.shortfall > 0 && deductedShortfallMinutes > 0)
-    ? fmtHours(deductedShortfallMinutes)
-    : '-';
-
   const fields = {
     company_name: settings.company_name,
     company_email: settings.company_email,
@@ -480,7 +463,7 @@ async function buildStatementUncached({ periodId, employeeId, maskBank = false, 
     unauthorised_days: fmtDays(a.unauthorisedDays),
     worked_hours: fmtHours(a.workedMinutes),
     extra_hours: '-', // Company policy: extra time is not counted
-    shortfall_hours: shortfallHours,
+    shortfall_hours: fmtHours(a.shortfallMinutes),
     unpaid_leave_deduction: fmtMoney(c.unpaidLeave),
     shortfall_deduction: fmtMoney(c.shortfall),
     adjustment_amount: fmtMoney(c.adjustments),
