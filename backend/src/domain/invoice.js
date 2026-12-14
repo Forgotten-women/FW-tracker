@@ -37,7 +37,9 @@ const FIELDS = [
   'scheduled_days', 'present_days', 'paid_leave_days', 'unpaid_leave_days', 'sick_leave_days',
   'unauthorised_days', 'worked_hours', 'extra_hours', 'shortfall_hours',
   'unpaid_leave_deduction', 'shortfall_deduction', 'adjustment_amount',
-  'net_salary', 'bank_name', 'account_title', 'account_number', 'iban',
+  'net_salary', 'bank_name', 'account_title', 'account_number', 'sort_code', 'iban',
+  'swift_bic', 'payment_tag', 'account_type', 'account_currency', 'transfer_method',
+  'transfer_notes', 'bank_address', 'recipient_address',
   'payroll_note', 'prepared_by', 'generated_date',
 ];
 const REQUIRED_FIELDS = ['employee_name', 'payroll_month', 'net_salary'];
@@ -208,7 +210,16 @@ async function employeeDetails(employeeId) {
       bankName: bank.bank_name || null,
       accountTitle: bank.account_name || null,
       accountNumber: bank.account_number || null,
+      sortCode: bank.sort_code || null,
       iban: bank.iban || null,
+      paymentTag: bank.payment_tag || null,
+      swiftBic: bank.swift_bic || null,
+      accountType: bank.account_type || null,
+      accountCurrency: bank.account_currency || null,
+      transferMethod: bank.transfer_method || null,
+      transferNotes: bank.transfer_notes || null,
+      bankAddress: bank.bank_address || null,
+      recipientAddress: bank.recipient_address || null,
     } : null,
   };
 }
@@ -471,7 +482,16 @@ async function buildStatementUncached({ periodId, employeeId, maskBank = false, 
     bank_name: bank.bankName || '',
     account_title: bank.accountTitle || '',
     account_number: maskBank ? mask(bank.accountNumber) : (bank.accountNumber || ''),
+    sort_code: maskBank ? mask(bank.sortCode) : (bank.sortCode || ''),
     iban: maskBank ? mask(bank.iban) : (bank.iban || ''),
+    swift_bic: bank.swiftBic || '',
+    payment_tag: bank.paymentTag || '',
+    account_type: bank.accountType || '',
+    account_currency: bank.accountCurrency || '',
+    transfer_method: bank.transferMethod || '',
+    transfer_notes: bank.transferNotes || '',
+    bank_address: bank.bankAddress || '',
+    recipient_address: bank.recipientAddress || '',
     payroll_note: draft ? DRAFT_NOTE : (snapshot?.approvalNote || period.approval_note || ''),
     prepared_by: preparedBy,
     generated_date: fmtDate(T.dateKey(draft ? T.now() : publishedAt)),
@@ -901,9 +921,12 @@ async function renderPeriodCombinedExcel({ period, employeeIds, maskBank = false
     const infoGrid = [
       ['Employee Name', f.employee_name, '', 'Bank Name', f.bank_name || '—', ''],
       ['Employee ID', f.employee_id, '', 'Account Title', f.account_title || '—', ''],
-      ['Designation / Role', f.job_title, '', 'Account Number', f.account_number || '—', ''],
-      ['Department', f.department, '', 'IBAN', f.iban || '—', ''],
-      ['Working Arrangement', f.working_arrangement, '', 'Payment Currency', st.currency, ''],
+      ['Designation / Role', f.job_title, '', 'Payment Tag', f.payment_tag || '—', ''],
+      ['Department', f.department, '', 'Account Number / Sort Code', [f.account_number, f.sort_code].filter(Boolean).join(' / ') || '—', ''],
+      ['Working Arrangement', f.working_arrangement, '', 'IBAN', f.iban || '—', ''],
+      ['Payment Currency', st.currency, '', 'BIC / SWIFT & Type', [f.swift_bic, f.account_type].filter(Boolean).join(' · ') || '—', ''],
+      ['Transfer Method', [f.account_currency, f.transfer_method, f.transfer_notes].filter(Boolean).join(' · ') || '—', '', 'Bank Address', f.bank_address || '—', ''],
+      ...(f.recipient_address ? [['Recipient Address', f.recipient_address, '', '', '', '']] : []),
     ];
 
     infoGrid.forEach(r => {
@@ -918,12 +941,13 @@ async function renderPeriodCombinedExcel({ period, employeeIds, maskBank = false
     ws.addRow([]); // Blank spacer
 
     // 4. Attendance Summary Card
-    ws.mergeCells('A11:F11');
-    const attHead = ws.getCell('A11');
+    const attHeadRowNum = ws.lastRow.number + 1;
+    ws.mergeCells(`A${attHeadRowNum}:F${attHeadRowNum}`);
+    const attHead = ws.getCell(`A${attHeadRowNum}`);
     attHead.value = '3. ATTENDANCE & WORKING HOURS RECORD';
     attHead.font = { name: 'Calibri', size: 11, bold: true, color: { argb: brandNavy } };
     attHead.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: softHeaderBg } };
-    ws.getRow(11).height = 24;
+    ws.getRow(attHeadRowNum).height = 24;
 
     const attRow1 = ws.addRow([
       'Scheduled Working Days', f.scheduled_days,
@@ -948,12 +972,13 @@ async function renderPeriodCombinedExcel({ period, employeeIds, maskBank = false
     ws.addRow([]); // Blank spacer
 
     // 5. Earnings & Deductions Statement Table
-    ws.mergeCells('A15:F15');
-    const finHead = ws.getCell('A15');
+    const finHeadRowNum = ws.lastRow.number + 1;
+    ws.mergeCells(`A${finHeadRowNum}:F${finHeadRowNum}`);
+    const finHead = ws.getCell(`A${finHeadRowNum}`);
     finHead.value = '4. ITEMIZED SALARY & DEDUCTIONS STATEMENT';
     finHead.font = { name: 'Calibri', size: 11, bold: true, color: { argb: brandNavy } };
     finHead.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: softHeaderBg } };
-    ws.getRow(15).height = 24;
+    ws.getRow(finHeadRowNum).height = 24;
 
     const tableHeaders = ['Line Item Description', 'Category', 'Basis / Detail', 'Gross Earnings', 'Deductions', 'Net Impact'];
     const thRow = ws.addRow(tableHeaders);

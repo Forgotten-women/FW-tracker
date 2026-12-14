@@ -452,8 +452,21 @@ async function setPersonal({ employeeId, fields, actor }) {
 }
 
 async function setBank({ employeeId, fields, actor }) {
-  const map = { accountName: 'account_name', accountNumber: 'account_number', sortCode: 'sort_code',
-    iban: 'iban', bankName: 'bank_name' };
+  const map = {
+    accountName: 'account_name',
+    accountNumber: 'account_number',
+    sortCode: 'sort_code',
+    iban: 'iban',
+    bankName: 'bank_name',
+    paymentTag: 'payment_tag',
+    swiftBic: 'swift_bic',
+    accountType: 'account_type',
+    accountCurrency: 'account_currency',
+    transferMethod: 'transfer_method',
+    transferNotes: 'transfer_notes',
+    bankAddress: 'bank_address',
+    recipientAddress: 'recipient_address',
+  };
   const cols = Object.values(map);
   const existing = await db.prepare('SELECT * FROM employee_bank_details WHERE employee_id = ?').get(employeeId) || {};
   const values = {};
@@ -590,8 +603,21 @@ async function profile(employeeId, { permissions = new Set(), includeSensitive =
     bank: has('employee.bank.read')
       ? await (async () => {
           const b = await db.prepare('SELECT * FROM employee_bank_details WHERE employee_id = ?').get(employeeId);
-          return b ? { accountName: b.account_name, accountNumber: b.account_number,
-            sortCode: b.sort_code, iban: b.iban, bankName: b.bank_name } : null;
+          return b ? {
+            accountName: b.account_name,
+            accountNumber: b.account_number,
+            sortCode: b.sort_code,
+            iban: b.iban,
+            bankName: b.bank_name,
+            paymentTag: b.payment_tag || null,
+            swiftBic: b.swift_bic || null,
+            accountType: b.account_type || null,
+            accountCurrency: b.account_currency || null,
+            transferMethod: b.transfer_method || null,
+            transferNotes: b.transfer_notes || null,
+            bankAddress: b.bank_address || null,
+            recipientAddress: b.recipient_address || null,
+          } : null;
         })()
       : undefined,
 
@@ -728,6 +754,14 @@ async function myEmployeeProfile(employeeId) {
       accountNumber: bank.account_number,
       sortCode: bank.sort_code,
       iban: bank.iban,
+      paymentTag: bank.payment_tag || null,
+      swiftBic: bank.swift_bic || null,
+      accountType: bank.account_type || null,
+      accountCurrency: bank.account_currency || null,
+      transferMethod: bank.transfer_method || null,
+      transferNotes: bank.transfer_notes || null,
+      bankAddress: bank.bank_address || null,
+      recipientAddress: bank.recipient_address || null,
     } : null,
     emergencyContacts: contacts,
     salary,

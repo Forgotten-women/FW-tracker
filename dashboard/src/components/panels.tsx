@@ -2028,6 +2028,14 @@ export function EmployeeProfileModal({
                   <span className="font-semibold text-white">{profile?.bankDetails?.accountName || '—'}</span>
                 </div>
                 <div>
+                  <span className="text-slate-400 block text-[11px]">Payment Tag</span>
+                  <span className="font-semibold text-emerald-300 font-mono">{profile?.bankDetails?.paymentTag || '—'}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[11px]">Account Type</span>
+                  <span className="font-semibold text-white">{profile?.bankDetails?.accountType || '—'}</span>
+                </div>
+                <div>
                   <span className="text-slate-400 block text-[11px]">Account Number</span>
                   <span className="font-semibold text-white font-mono">{profile?.bankDetails?.accountNumber || '—'}</span>
                 </div>
@@ -2035,10 +2043,36 @@ export function EmployeeProfileModal({
                   <span className="text-slate-400 block text-[11px]">Sort Code</span>
                   <span className="font-semibold text-white font-mono">{profile?.bankDetails?.sortCode || '—'}</span>
                 </div>
+                <div>
+                  <span className="text-slate-400 block text-[11px]">BIC / SWIFT Code</span>
+                  <span className="font-semibold text-white font-mono">{profile?.bankDetails?.swiftBic || '—'}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[11px]">Currency &amp; Transfer Method</span>
+                  <span className="font-semibold text-white">
+                    {[
+                      profile?.bankDetails?.accountCurrency,
+                      profile?.bankDetails?.transferMethod,
+                      profile?.bankDetails?.transferNotes ? `(${profile.bankDetails.transferNotes})` : null,
+                    ].filter(Boolean).join(' · ') || '—'}
+                  </span>
+                </div>
                 <div className="sm:col-span-2">
                   <span className="text-slate-400 block text-[11px]">IBAN</span>
                   <span className="font-semibold text-white font-mono">{profile?.bankDetails?.iban || '—'}</span>
                 </div>
+                {profile?.bankDetails?.bankAddress && (
+                  <div className="sm:col-span-2">
+                    <span className="text-slate-400 block text-[11px]">Bank Address</span>
+                    <span className="font-semibold text-white">{profile.bankDetails.bankAddress}</span>
+                  </div>
+                )}
+                {profile?.bankDetails?.recipientAddress && (
+                  <div className="sm:col-span-2">
+                    <span className="text-slate-400 block text-[11px]">Recipient Address</span>
+                    <span className="font-semibold text-white">{profile.bankDetails.recipientAddress}</span>
+                  </div>
+                )}
               </div>
             </div>
 

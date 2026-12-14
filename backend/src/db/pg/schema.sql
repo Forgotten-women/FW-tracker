@@ -320,6 +320,14 @@ CREATE TABLE IF NOT EXISTS employee_bank_details (
   sort_code TEXT,
   iban TEXT,
   bank_name TEXT,
+  payment_tag TEXT,
+  swift_bic TEXT,
+  account_type TEXT,
+  account_currency TEXT,
+  transfer_method TEXT,
+  transfer_notes TEXT,
+  bank_address TEXT,
+  recipient_address TEXT,
   updated_at BIGINT NOT NULL,
   updated_by TEXT,
   PRIMARY KEY (employee_id)
@@ -389,6 +397,8 @@ CREATE TABLE IF NOT EXISTS employees (
   work_mode TEXT NOT NULL DEFAULT 'IN_OFFICE',
   remote_allowed BIGINT NOT NULL DEFAULT 0,
   overtime_counted BIGINT NOT NULL DEFAULT 0,
+  flexible_hours INTEGER NOT NULL DEFAULT 0,
+  flexible_target_minutes INTEGER,
   PRIMARY KEY (id)
 );
 

@@ -1825,7 +1825,9 @@ export type InvoiceFieldKey =
   | 'scheduled_days' | 'present_days' | 'paid_leave_days' | 'unpaid_leave_days' | 'sick_leave_days'
   | 'unauthorised_days' | 'worked_hours' | 'extra_hours' | 'shortfall_hours'
   | 'unpaid_leave_deduction' | 'shortfall_deduction' | 'adjustment_amount'
-  | 'net_salary' | 'bank_name' | 'account_title' | 'account_number' | 'iban'
+  | 'net_salary' | 'bank_name' | 'account_title' | 'account_number' | 'sort_code' | 'iban'
+  | 'swift_bic' | 'payment_tag' | 'account_type' | 'account_currency' | 'transfer_method'
+  | 'transfer_notes' | 'bank_address' | 'recipient_address'
   | 'payroll_note' | 'prepared_by' | 'generated_date';
 
 /** Already formatted by the server, exactly as the Word template prints them. */

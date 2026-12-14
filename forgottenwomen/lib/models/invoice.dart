@@ -191,7 +191,10 @@ class InvoiceFields {
     'worked_hours', 'shortfall_hours',
     'unpaid_leave_deduction', 'shortfall_deduction', 'adjustment_amount',
     'net_salary',
-    'bank_name', 'account_title', 'account_number', 'iban',
+    'bank_name', 'account_title', 'payment_tag', 'account_type',
+    'account_number', 'sort_code', 'iban', 'swift_bic',
+    'account_currency', 'transfer_method', 'transfer_notes',
+    'bank_address', 'recipient_address',
     'payroll_note', 'prepared_by', 'generated_date',
   ];
 
@@ -270,8 +273,17 @@ class InvoiceFields {
   List<(String, String)> get bankDetails => [
         ('Bank Name', or('bank_name')),
         ('Account Title', or('account_title')),
+        ('Payment Tag', or('payment_tag')),
+        ('Account Type', or('account_type')),
         ('Account Number', or('account_number')),
+        ('Sort Code', or('sort_code')),
         ('IBAN', or('iban')),
+        ('BIC / SWIFT', or('swift_bic')),
+        ('Account Currency', or('account_currency')),
+        ('Transfer Method', or('transfer_method')),
+        ('Transfer Notes', or('transfer_notes')),
+        ('Bank Address', or('bank_address')),
+        ('Recipient Address', or('recipient_address')),
       ];
 
   factory InvoiceFields.fromJson(Object? json) {

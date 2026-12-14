@@ -87,6 +87,7 @@ main() {
 
   log "switching containers"
   $COMPOSE up -d --no-build
+  docker exec npm nginx -s reload >/dev/null 2>&1 || true
 
   log "health check"
   local ok=0

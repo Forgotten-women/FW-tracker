@@ -45,8 +45,17 @@ Map<String, String> invoiceFieldsJson({bool draft = false}) => {
       'net_salary': '2,770.00',
       'bank_name': 'Meezan Bank',
       'account_title': 'Ayesha Invoice',
+      'payment_tag': '@ayesha_invoice',
+      'account_type': 'Checking (Current)',
       'account_number': '0123456789',
+      'sort_code': '040972',
       'iban': 'PK36MEZN0001230123456702',
+      'swift_bic': 'CLRBGB22XXX',
+      'account_currency': 'GBP',
+      'transfer_method': 'Wire',
+      'transfer_notes': 'Only for GBP Transfers',
+      'bank_address': '133 Houndsditch, LONDON, EC3A 7BX',
+      'recipient_address': 'Pakistan, Islamabad, 44000',
       'payroll_note': draft
           ? 'Provisional - this invoice will change until HR approves the month.'
           : 'March approved - thank you all',

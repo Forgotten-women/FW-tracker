@@ -231,8 +231,22 @@ export function InvoiceSheet({ invoice }: { invoice: InvoiceStatement }) {
         <div className="inv-grid-2">
           <Row label="Bank Name" value={f.bank_name} />
           <Row label="Account Title" value={f.account_title} />
+          <Row label="Payment Tag" value={f.payment_tag} />
+          <Row label="Account Type" value={f.account_type} />
           <Row label="Account Number" value={f.account_number} />
+          <Row label="Sort Code" value={f.sort_code} />
           <Row label="IBAN" value={f.iban} />
+          <Row label="BIC / SWIFT Code" value={f.swift_bic} />
+          <Row
+            label="Currency & Transfer"
+            value={[f.account_currency, f.transfer_method, f.transfer_notes ? `(${f.transfer_notes})` : ''].filter((s) => s && s.trim()).join(' · ')}
+          />
+          <Row label="Bank Address" value={f.bank_address} />
+          {f.recipient_address?.trim() && (
+            <div style={{ gridColumn: '1 / -1' }}>
+              <Row label="Recipient Address" value={f.recipient_address} />
+            </div>
+          )}
         </div>
       </section>
 
