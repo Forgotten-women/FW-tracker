@@ -2010,6 +2010,38 @@ export function EmployeeProfileModal({
               </div>
             </div>
 
+            {/* Bank & Payment Details */}
+            <div className="rounded-2xl border border-white/8 bg-slate-950/60 p-4">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-400 mb-3">
+                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
+                </svg>
+                Bank &amp; Payment Details
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div>
+                  <span className="text-slate-400 block text-[11px]">Bank Name</span>
+                  <span className="font-semibold text-white">{profile?.bankDetails?.bankName || '—'}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[11px]">Account Title</span>
+                  <span className="font-semibold text-white">{profile?.bankDetails?.accountName || '—'}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[11px]">Account Number</span>
+                  <span className="font-semibold text-white font-mono">{profile?.bankDetails?.accountNumber || '—'}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[11px]">Sort Code</span>
+                  <span className="font-semibold text-white font-mono">{profile?.bankDetails?.sortCode || '—'}</span>
+                </div>
+                <div className="sm:col-span-2">
+                  <span className="text-slate-400 block text-[11px]">IBAN</span>
+                  <span className="font-semibold text-white font-mono">{profile?.bankDetails?.iban || '—'}</span>
+                </div>
+              </div>
+            </div>
+
             {/* Next of Kin & Emergency Contacts */}
             <div className="rounded-2xl border border-white/8 bg-slate-950/60 p-4">
               <div className="flex items-center justify-between mb-3">
