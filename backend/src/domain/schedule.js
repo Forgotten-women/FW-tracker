@@ -57,7 +57,19 @@ function invalidate() {
 }
 
 const selectEmployeeDetails = db.prepare('SELECT office_id, overtime_counted, flexible_hours, flexible_target_minutes FROM employees WHERE id = ?');
+const selectEmployeeDetailsLegacy = db.prepare('SELECT office_id, overtime_counted FROM employees WHERE id = ?');
 const selectEmployeeOffice = selectEmployeeDetails;
+
+async function getEmployeeDetails(employeeId) {
+  try {
+    return await selectEmployeeDetails.get(employeeId);
+  } catch (err) {
+    if (err && err.code === '42703') {
+      return await selectEmployeeDetailsLegacy.get(employeeId);
+    }
+    throw err;
+  }
+}
 
 const selectCalendarDay = db.prepare(
   'SELECT * FROM calendar_days WHERE office_id = ? AND date = ?'
@@ -143,7 +155,7 @@ async function resolve(employeeId, dateKey = T.dateKey()) {
   let isWorkingDay = workingDays.includes(day);
   let nonWorkingReason = isWorkingDay ? null : 'Rest day';
 
-  const empDetails = await selectEmployeeDetails.get(employeeId);
+  const empDetails = await getEmployeeDetails(employeeId);
   const officeId = row?.office_id || empDetails?.office_id || null;
   const overtimeCounted = Boolean(empDetails?.overtime_counted === 1 || empDetails?.overtime_counted === true || empDetails?.overtime_counted === '1');
   const flexibleHours = Boolean(empDetails?.flexible_hours === 1 || empDetails?.flexible_hours === true || empDetails?.flexible_hours === '1');
@@ -224,7 +236,7 @@ async function workingDaysBetween(employeeId, fromKey, toKey) {
   const [empPatternRow, defaultPattern, empOffice] = await Promise.all([
     selectEmploymentPattern.get(employeeId, toKey, fromKey),
     getDefaultPattern(),
-    selectEmployeeDetails.get(employeeId),
+    getEmployeeDetails(employeeId),
   ]);
 
   const pattern = (empPatternRow && empPatternRow.id) ? empPatternRow : defaultPattern;
