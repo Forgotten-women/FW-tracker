@@ -77,6 +77,21 @@ test('arriving 11:30 with no break and staying late still owes the full 20 min',
   assert.equal(d.dailyDeficitMinutes, 20);
 });
 
+// --- grace: the first 10 minutes are not deficit; lateness counts only beyond start+10 -----
+
+test('10-minute grace: 11:10 is 0 late, 11:11 is 1 minute, 11:20 is 10 (counted beyond grace)', async () => {
+  const rows = [['dp_grace_1110', '11:10', 0], ['dp_grace_1111', '11:11', 1], ['dp_grace_1120', '11:20', 10]];
+  for (const [id, arrive, expected] of rows) {
+    const emp = await makeEmployee(id);
+    await present(emp, WED, arrive, '19:00');
+    const d = await A.deriveDay(emp, WED, afterDay(WED));
+    assert.equal(d.schedule.graceMinutes, 10);
+    assert.equal(d.lateMinutes, expected, `${arrive} -> ${expected}`);
+    assert.equal(d.dailyDeficitMinutes, expected);
+    assert.equal(d.isLateOccurrence, expected > 0);
+  }
+});
+
 // --- 2. extra time never offsets ----------------------------------------------
 
 test('overtime does not offset lateness, early leave or break excess', async () => {
