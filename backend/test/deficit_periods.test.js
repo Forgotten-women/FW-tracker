@@ -137,8 +137,13 @@ test('hours and minutes can be settled as unpaid too; the remainder still carrie
 test('the penalty is fixed, separate from settlement, and never applied twice', async () => {
   const emp = await makeEmployee('emp_dp_penalty');
   await postDeficit(emp, 1440, `${BASE}-10`); // 3 deficit days
-  await L.accrue(emp, `${BASE}-15`);
-  const before = (await L.balanceFor(emp, `${BASE}-15`)).availableDays;
+  // The penalty is charged to the leave balance as of the real today (chargeAnnualLeave
+  // defaults onDate to T.dateKey()), so accrue and measure the balance as of today too.
+  // Measuring at a fixed past date made this test fail from 2026-12-15 on (a new accrual
+  // month) and would fail again when the leave year renews.
+  const today = T.dateKey();
+  await L.accrue(emp, today);
+  const before = (await L.balanceFor(emp, today)).availableDays;
 
   // Section 7 / 14: option 2 on 3 deficit days is 2 annual leave days, not 6.
   const r = await DP.applyPenalty({
@@ -147,7 +152,7 @@ test('the penalty is fixed, separate from settlement, and never applied twice', 
   });
   assert.equal(r.view.period.penalty.alDays, 2);
   assert.equal(r.view.period.penalty.payDays, 0);
-  const after = await L.balanceFor(emp, `${BASE}-15`);
+  const after = await L.balanceFor(emp, today);
   assert.equal(Math.round((before - after.availableDays) * 100) / 100, 2);
   assert.equal(after.penaltyDays, 2);
   // The deficit itself is untouched by the penalty (section 15).
