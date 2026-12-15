@@ -491,35 +491,32 @@ test('evening overtime does NOT adjust or excuse morning lateness if break was t
   assert.equal(d.attendanceStatus, 'LATE');
 });
 
-test('break offset rule: arriving within 30m window (11:20) and completing 8 hours with NO break offsets lateness', async () => {
+test('no break offset: arriving 11:20 with no break and a full day still owes the 10 min lateness (policy 2026-12)', async () => {
   const emp = await makeEmployee('emp_break_offset_1120');
-  // Continuous presence from 11:20 to 19:20 (completes full 8 hours = 480m) with 0 breaks
   await present(emp, '11:20', '19:20');
 
   const d = await A.deriveDay(emp, DAY, at('19:40'));
   assert.equal(d.lateMinutes, 10, '10 minutes beyond 10m grace');
-  assert.equal(d.workedMinutes, 480, 'worked full 8 hours');
   assert.equal(d.totalBreakMinutesTaken, 0, 'no breaks taken');
-  assert.equal(d.recoveredLateMinutes, 10, '30m break allowance offsets the 10m lateness');
-  assert.equal(d.netLateMinutes, 0, '0 net late minutes remaining');
-  assert.equal(d.dailyDeficitMinutes, 0, '0 deficit after break offset');
-  assert.equal(d.isLateOccurrence, false, 'not penalized as late when break offset applies');
-  assert.equal(d.attendanceStatus, 'RECOVERED');
+  assert.equal(d.recoveredLateMinutes, 0, 'an unused break allowance forgives nothing');
+  assert.equal(d.netLateMinutes, 10);
+  assert.equal(d.dailyDeficitMinutes, 10);
+  assert.equal(d.isLateOccurrence, true);
+  assert.equal(d.attendanceStatus, 'LATE');
 });
 
-test('break offset rule: arriving at 11:30 and completing 8 hours with NO break offsets full 20m lateness', async () => {
+test('no break offset: arriving at 11:30 with no break and a full day still owes the full 20m lateness', async () => {
   const emp = await makeEmployee('emp_break_offset_1130');
-  // Arrived at 11:30 (last minute of 30m late window) to 19:30 with 0 breaks (480 minutes worked)
   await present(emp, '11:30', '19:30');
 
   const d = await A.deriveDay(emp, DAY, at('19:45'));
   assert.equal(d.lateMinutes, 20);
-  assert.ok(d.workedMinutes >= 480, 'completed at least 8 hours');
   assert.equal(d.totalBreakMinutesTaken, 0);
-  assert.equal(d.recoveredLateMinutes, 20, 'offsets full 20m lateness');
-  assert.equal(d.netLateMinutes, 0);
-  assert.equal(d.isLateOccurrence, false);
-  assert.equal(d.attendanceStatus, 'RECOVERED');
+  assert.equal(d.recoveredLateMinutes, 0);
+  assert.equal(d.netLateMinutes, 20);
+  assert.equal(d.dailyDeficitMinutes, 20);
+  assert.equal(d.isLateOccurrence, true);
+  assert.equal(d.attendanceStatus, 'LATE');
 });
 
 test('arriving at 11:20 and leaving at 19:00 without completing 8 hours is NOT excused by break offset', async () => {

@@ -457,6 +457,8 @@ function buildDayView({
   let workedMinutes = Math.max(0, presentMinutes - toMinutes(breakInPresenceMs) - idleMinutes + adjustment);
   if (onLeave) { workedMinutes = 0; breakMinutes = 0; presentMinutes = 0; idleMinutes = 0; }
 
+  // DISPLAY ONLY (rings, widgets, "remaining"). Never feeds a deficit, ledger row or payroll figure:
+  // the break allowance counted here is not an offset against lateness.
   const progressMinutes = workedMinutes + Math.min(breakMinutes, permittedBreakMinutes);
   const progressPercent = targetMinutes > 0 ? Math.min(100, Math.round((progressMinutes / targetMinutes) * 100)) : 0;
   const remainingMinutes = Math.max(0, targetMinutes - progressMinutes);
@@ -611,8 +613,8 @@ async function deriveDay(employeeId, dateKey = T.dateKey(), nowMs = T.now()) {
   });
 
   // Presence inside the shift window, before break and idle are taken off.
-  // Only the break-offset rule below uses it, so deficit and lateness keep
-  // exactly the rules they had; everything shown as "worked" is day.workedMinutes.
+  // Informational only (presenceWorkedMinutes); it plays no part in the deficit.
+  // Everything shown as "worked" is day.workedMinutes.
   let shiftWorkedMinutes = 0;
   if (s.isWorkingDay && s.scheduledStartAt) {
     shiftWorkedMinutes = (presence.sessions || []).reduce((acc, sess) => {
@@ -764,24 +766,17 @@ async function deriveDay(employeeId, dateKey = T.dateKey(), nowMs = T.now()) {
     ? Math.max(0, Math.round((lastSeen - s.scheduledEndAt) / MIN))
     : 0;
 
-  // 2. Break Offset Rule:
-  //    If an employee arrives within the 30-minute late window (by 11:30 AM), takes NO break
-  //    during the entire day (0 break minutes taken), AND completes the full 8-hour shift time
-  //    (shiftWorkedMinutes >= dayEquivalentMinutes || 480), their permitted break allowance
-  //    offsets their late arrival without penalty.
-  const isWithin30MinLateWindow = firstIn <= (s.scheduledStartAt + 30 * MIN);
+  // 2. No break offset. Company policy (2026-12): deficit = late + early leave
+  //    + extra break, nothing else. Neither an unused break allowance nor any
+  //    extra time forgives lateness (the old "no break taken => up to 30 min of
+  //    lateness forgiven" rule is removed). Only HR's own manual time (below)
+  //    can cover lateness.
   const totalBreakMinutesTaken = breaks.reduce((sum, b) => {
     const mins = b.actual_minutes != null
       ? b.actual_minutes
       : (b.ended_at ? Math.max(0, Math.round((b.ended_at - b.started_at) / MIN)) : Math.max(0, Math.round((nowMs - b.started_at) / MIN)));
     return sum + Math.max(0, mins - prayerMins(Number(b.started_at), b.ended_at === null ? nowMs : Number(b.ended_at)));
   }, 0);
-
-  const completes8Hours = shiftWorkedMinutes >= (s.dayEquivalentMinutes || 480);
-  let breakOffsetLateMinutes = 0;
-  if (isLateArrival && isWithin30MinLateWindow && totalBreakMinutesTaken === 0 && completes8Hours) {
-    breakOffsetLateMinutes = Math.min(lateMinutes, s.permittedBreakMinutes || 30);
-  }
 
   const approvedAdjustmentMinutes = (await selectApprovedAdjustment.get(employeeId, dateKey)).mins || 0;
   const hrCredit = Math.abs(approvedAdjustmentMinutes);
@@ -790,10 +785,10 @@ async function deriveDay(employeeId, dateKey = T.dateKey(), nowMs = T.now()) {
   //    on time", the app was installed late) means the arrival is not counted
   //    as late. The credit pays the lateness first; what is left of it reduces
   //    the rest of the deficit. Partly covered lateness is still late.
-  const lateAfterOffset = Math.max(0, lateMinutes - breakOffsetLateMinutes);
+  const lateAfterOffset = lateMinutes;
   const hrCoveredLateMinutes = lateAfterOffset > 0 && hrCredit >= lateAfterOffset ? lateAfterOffset : 0;
 
-  const recoveredLateMinutes = breakOffsetLateMinutes + hrCoveredLateMinutes;
+  const recoveredLateMinutes = hrCoveredLateMinutes;
   const netLateMinutes = Math.max(0, lateMinutes - recoveredLateMinutes);
   const isLateOccurrence = isLateArrival && netLateMinutes > 0;
 
@@ -889,8 +884,31 @@ const upsertSummary = db.prepare(`
 `);
 
 /** Derive and persist. Returns the derived day. */
+const selectSummaryRow = db.prepare(`
+  SELECT daily_deficit_minutes, late_minutes, excess_break_minutes, early_departure_minutes,
+         is_late_occurrence, attendance_status, derived_at
+  FROM attendance_daily_summary WHERE employee_id = ? AND date_key = ?
+`);
+
+/**
+ * "Never increase" guard. Once a day has been settled (derived after it ended),
+ * re-deriving it -- by a script, a late sync, an HR edit, a nightly job --
+ * may only keep or LOWER the stored deficit, never raise it. While the day is
+ * still running (or its stored row is still the provisional intraday one) the
+ * figure is free to move, because it has not been settled yet.
+ * Pure: returns true when `row` is a settled day and `newDeficit` would raise it.
+ */
+function wouldRaiseSettledDay(row, dateKey, newDeficit) {
+  if (!row) return false;
+  const settled = Number(row.derived_at) >= T.endOfDay(dateKey);
+  return settled && Number(newDeficit) > Number(row.daily_deficit_minutes);
+}
+
 async function recomputeDay(employeeId, dateKey = T.dateKey(), nowMs = T.now()) {
   const d = await deriveDay(employeeId, dateKey, nowMs);
+
+  const prior = await selectSummaryRow.get(employeeId, dateKey);
+  const keepStored = wouldRaiseSettledDay(prior, dateKey, d.dailyDeficitMinutes);
 
   await upsertSummary.run({
     employee_id: employeeId,
@@ -902,14 +920,16 @@ async function recomputeDay(employeeId, dateKey = T.dateKey(), nowMs = T.now()) 
     last_clock_out: d.lastSeenAt,
     worked_minutes: d.workedMinutes,
     break_minutes: d.breaks.reduce((a, b) => a + (b.actualMinutes || 0), 0),
-    late_minutes: d.netLateMinutes ?? d.lateMinutes ?? 0,
-    excess_break_minutes: d.excessBreakMinutes,
-    early_departure_minutes: d.earlyDepartureMinutes,
+    // A settled day that would now come out higher keeps its stored deficit
+    // columns as they are (see wouldRaiseSettledDay); everything else refreshes.
+    late_minutes: keepStored ? Number(prior.late_minutes) : (d.netLateMinutes ?? d.lateMinutes ?? 0),
+    excess_break_minutes: keepStored ? Number(prior.excess_break_minutes) : d.excessBreakMinutes,
+    early_departure_minutes: keepStored ? Number(prior.early_departure_minutes) : d.earlyDepartureMinutes,
     unauthorised_missing_minutes: d.unauthorisedMissingMinutes,
     approved_adjustment_minutes: d.approvedAdjustmentMinutes,
-    daily_deficit_minutes: d.dailyDeficitMinutes,
-    is_late_occurrence: d.isLateOccurrence ? 1 : 0,
-    attendance_status: d.attendanceStatus,
+    daily_deficit_minutes: keepStored ? Number(prior.daily_deficit_minutes) : d.dailyDeficitMinutes,
+    is_late_occurrence: keepStored ? Number(prior.is_late_occurrence) : (d.isLateOccurrence ? 1 : 0),
+    attendance_status: keepStored ? prior.attendance_status : d.attendanceStatus,
     leave_request_id: d.leaveRequestId || null,
     // Kept apart from the deficit: idle never changes pay by itself (HR decides).
     idle_minutes: d.isWorkingDay ? (d.day?.idleMinutes || 0) : 0,
@@ -1065,6 +1085,9 @@ async function postDeficit(employeeId, dateKey, minutes, nowMs = T.now(), { crea
   const posted = existing ? Number((await selectPostedForDay.get(employeeId, dateKey)).mins) || 0 : 0;
   const delta = existing ? minutes - posted : minutes;
   if (existing && delta === 0) return null;
+  // Never increase a day the ledger already holds: a recompute may only
+  // lower it (negative CORRECTION). Same rule as the daily summary.
+  if (existing && delta > 0) return null;
 
   // Settled balance only: today's provisional deficit is not on the ledger yet,
   // and folding it in would carry it into this past day's balance_after.
@@ -1479,15 +1502,20 @@ async function calculateWorkingHoursMetrics(employeeId, dateKey = T.dateKey(), e
   // If today is in this week, use live todayDay workedMinutes
   weekWorkedMap.set(dateKey, dailyWorkedMinutes);
 
+  // Policy: extra time never offsets a short day. The short figure is the sum
+  // of each day's own shortfall; the extra figure is informational only.
   let weeklyWorkedMinutes = 0;
+  let weeklyShortMinutes = 0;
+  let weeklyAdditionalMinutes = 0;
   for (const k of weekWorkingDaysSoFar) {
-    weeklyWorkedMinutes += (weekWorkedMap.get(k) || 0);
+    const w = weekWorkedMap.get(k) || 0;
+    weeklyWorkedMinutes += w;
+    weeklyShortMinutes += Math.max(0, targetPerDay - w);
+    weeklyAdditionalMinutes += Math.max(0, w - targetPerDay);
   }
 
   const weeklyRequiredMinutes = weekWorkingDays.length * targetPerDay;
   const weeklyRequiredToDateMinutes = weekWorkingDaysSoFar.length * targetPerDay;
-  const weeklyShortMinutes = Math.max(0, weeklyRequiredToDateMinutes - weeklyWorkedMinutes);
-  const weeklyAdditionalMinutes = Math.max(0, weeklyWorkedMinutes - weeklyRequiredToDateMinutes);
 
   // --- Month calculation (1st to last day of month) ---
   const monthStartKey = `${y}-${String(m).padStart(2, '0')}-01`;
@@ -1510,14 +1538,17 @@ async function calculateWorkingHoursMetrics(employeeId, dateKey = T.dateKey(), e
   monthWorkedMap.set(dateKey, dailyWorkedMinutes);
 
   let monthlyWorkedMinutes = 0;
+  let monthlyShortMinutes = 0;
+  let monthlyAdditionalMinutes = 0;
   for (const k of monthWorkingDaysSoFar) {
-    monthlyWorkedMinutes += (monthWorkedMap.get(k) || 0);
+    const w = monthWorkedMap.get(k) || 0;
+    monthlyWorkedMinutes += w;
+    monthlyShortMinutes += Math.max(0, targetPerDay - w);
+    monthlyAdditionalMinutes += Math.max(0, w - targetPerDay);
   }
 
   const monthlyRequiredMinutes = monthWorkingDays.length * targetPerDay;
   const monthlyRequiredToDateMinutes = monthWorkingDaysSoFar.length * targetPerDay;
-  const monthlyShortMinutes = Math.max(0, monthlyRequiredToDateMinutes - monthlyWorkedMinutes);
-  const monthlyAdditionalMinutes = Math.max(0, monthlyWorkedMinutes - monthlyRequiredToDateMinutes);
 
   return {
     policy: {
@@ -1558,7 +1589,7 @@ async function calculateWorkingHoursMetrics(employeeId, dateKey = T.dateKey(), e
       formattedWorked: formatHoursMinutes(weeklyWorkedMinutes),
       formattedShort: formatHoursMinutes(weeklyShortMinutes),
       formattedAdditional: formatHoursMinutes(weeklyAdditionalMinutes),
-      isTargetMet: weeklyWorkedMinutes >= weeklyRequiredToDateMinutes,
+      isTargetMet: weeklyShortMinutes === 0,
       percent: weeklyRequiredToDateMinutes > 0 ? Math.min(100, Math.round((weeklyWorkedMinutes / weeklyRequiredToDateMinutes) * 100)) : 100,
     },
     monthly: {
@@ -1575,7 +1606,7 @@ async function calculateWorkingHoursMetrics(employeeId, dateKey = T.dateKey(), e
       formattedWorked: formatHoursMinutes(monthlyWorkedMinutes),
       formattedShort: formatHoursMinutes(monthlyShortMinutes),
       formattedAdditional: formatHoursMinutes(monthlyAdditionalMinutes),
-      isTargetMet: monthlyWorkedMinutes >= monthlyRequiredToDateMinutes,
+      isTargetMet: monthlyShortMinutes === 0,
       percent: monthlyRequiredMinutes > 0 ? Math.min(100, Math.round((monthlyWorkedMinutes / monthlyRequiredMinutes) * 100)) : 100,
     },
   };

@@ -5,8 +5,6 @@
 
 # attendance: lateness / break-offset rules
 arriving at 11:10 and staying until 7:10 PM covers the arrival with no shortage in total hours
-break offset rule: arriving within 30m window (11:20) and completing 8 hours with NO break offsets lateness
-break offset rule: arriving at 11:30 and completing 8 hours with NO break offsets full 20m lateness
 the presented shape breaks the deficit into its four components
 
 # leave
