@@ -23,6 +23,29 @@ pub struct AppConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DomainUsagePayload {
+    pub domain: String,
+    pub app_name: String,
+    pub source: String,
+    pub seconds: u64,
+    #[serde(default)]
+    pub bytes_rx: u64,
+    #[serde(default)]
+    pub bytes_tx: u64,
+    #[serde(default)]
+    pub connections_count: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkStatsPayload {
+    pub rx_bytes: u64,
+    pub tx_bytes: u64,
+    pub active_connections: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct HeartbeatPayload {
     // Generated once per 60s accumulation interval (main.rs) and carried
     // through unchanged if this exact payload has to be queued to the
@@ -39,6 +62,8 @@ pub struct HeartbeatPayload {
     // this field existed.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub event_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub observed_at: Option<u64>,
     pub active_seconds: u64,
     pub idle_seconds: u64,
     pub lock_state: String,
@@ -55,6 +80,10 @@ pub struct HeartbeatPayload {
     pub current_app: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub app_breakdown: Option<HashMap<String, u64>>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub domain_breakdown: Option<Vec<DomainUsagePayload>>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub net_stats: Option<NetworkStatsPayload>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

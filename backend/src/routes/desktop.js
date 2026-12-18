@@ -120,11 +120,66 @@ function logHeartbeat(deviceId, entry) {
   if (list.length > HEARTBEAT_LOG_SIZE) list.splice(0, list.length - HEARTBEAT_LOG_SIZE);
 }
 
+/**
+ * Normalizes a raw domain/URL into a clean lowercase hostname (strips protocol,
+ * credentials, port, path, query, fragment, and leading "www.").
+ */
+function sanitizeDomainName(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  let clean = raw.trim();
+  if (!clean) return null;
+  if (/^[a-z]+:\/\//i.test(clean)) {
+    try {
+      const u = new URL(clean);
+      clean = u.hostname || '';
+    } catch {
+      clean = clean.replace(/^[a-z]+:\/\//i, '');
+    }
+  }
+  let host = clean.split('/')[0].split('?')[0].split('#')[0].split(':')[0].trim().replace(/\.+$/, '').toLowerCase();
+  if (host.startsWith('www.') && host.length > 4) host = host.slice(4);
+  if (!host || (!host.includes('.') && host !== 'localhost' && host !== 'local-file')) return null;
+  if (/[\s@\\]/.test(host) || host.length > 253) return null;
+  return host;
+}
+
+/**
+ * Extracts `{ domain, browser }` from formatted labels like "github.com (Chrome)".
+ */
+function extractDomainFromAppLabel(appLabel) {
+  const m = /^([^\s()]+)\s+\((Chrome|Edge|Firefox|Brave|Safari|Opera|Vivaldi|Browser)\)$/i.exec(String(appLabel || '').trim());
+  if (!m) return null;
+  const domain = sanitizeDomainName(m[1]);
+  if (!domain) return null;
+  return { domain, browser: m[2] };
+}
+
 const selectClockOut = db.prepare(`
-  SELECT occurred_at FROM attendance_events
+  SELECT id, source, occurred_at, created_at, created_by FROM attendance_events
   WHERE employee_id = ? AND date_key = ? AND event_type = 'CLOCK_OUT' AND voided_at IS NULL
-  LIMIT 1
+  ORDER BY occurred_at DESC LIMIT 1
 `);
+
+/**
+ * When offline-queued heartbeats arrive after `jobs.autoClockOut` already closed
+ * the day at an earlier pre-outage `lastActiveAt` (e.g. internet dropped at 18:30
+ * while the employee worked until 19:00, and heartbeats replay later that night
+ * or the next morning), advance the SYSTEM clock-out's `occurred_at` to match the
+ * newly verified activity so no false early-departure deficit remains.
+ */
+async function reconcileReplaySystemClockOut(clockOutRow, targetDateKey, eventAtMs, targetSched) {
+  if (!clockOutRow || clockOutRow.source !== 'SYSTEM') return;
+  const flexOrOt = Boolean(targetSched && (targetSched.flexibleHours || targetSched.overtimeCounted));
+  const capMs = flexOrOt
+    ? T.endOfDay(targetDateKey)
+    : (targetSched && targetSched.scheduledEndAt ? targetSched.scheduledEndAt : eventAtMs);
+  const nextOutAt = Math.min(eventAtMs, capMs);
+  if (nextOutAt > Number(clockOutRow.occurred_at || 0)) {
+    await db.prepare('UPDATE attendance_events SET occurred_at = ? WHERE id = ?')
+      .run(nextOutAt, clockOutRow.id);
+    clockOutRow.occurred_at = nextOutAt;
+  }
+}
 
 const selectLastIdleSpan = db.prepare(`
   SELECT id, end_at FROM workstation_idle_spans
@@ -315,6 +370,7 @@ router.post('/heartbeat', requireDevice, async (req, res) => {
   const { employeeId, employeeName, deviceId } = req.auth;
   const {
     eventId = null,
+    observedAt = null,
     activeSeconds = 60,
     idleSeconds = 0,
     currentIdleSeconds = 0,
@@ -332,6 +388,14 @@ router.post('/heartbeat', requireDevice, async (req, res) => {
   const effectiveSsid = ssid || connectedSsid || null;
   const nowMs = T.now();
   const dateKey = T.dateKey(nowMs);
+  const rawObservedAt = observedAt != null ? Number(observedAt) : null;
+  const hasValidObservedAt = Number.isFinite(rawObservedAt)
+    && rawObservedAt > 0
+    && rawObservedAt <= nowMs + 2 * 60 * 1000
+    && rawObservedAt >= nowMs - 7 * 24 * 60 * 60 * 1000;
+  const eventAtMs = hasValidObservedAt ? Math.min(Math.round(rawObservedAt), nowMs) : nowMs;
+  const isHistoricalReplay = hasValidObservedAt && (nowMs - eventAtMs) > 2 * 60 * 1000;
+  const targetDateKey = T.dateKey(eventAtMs);
   const srcIp = req.ip || req.socket.remoteAddress || '';
 
   // 1. Idempotency Check (Guard against duplicate processing on retries/network glitches)
@@ -361,19 +425,79 @@ router.post('/heartbeat', requireDevice, async (req, res) => {
 
   // 2. Working Hours Window & BYOD App Tracking Toggle
   const sched = await schedule.resolve(employeeId, dateKey);
-  const shiftStartThreshold = (sched.scheduledStartAt || nowMs) - 15 * 60 * 1000;
-  const shiftEndThreshold = (sched.scheduledEndAt || nowMs) + 15 * 60 * 1000;
+  const flexibleOrOvertime = Boolean(sched.flexibleHours || sched.overtimeCounted);
+  const shiftStartThreshold = sched.flexibleHours
+    ? T.startOfDay(dateKey)
+    : ((sched.scheduledStartAt || nowMs) - 15 * 60 * 1000);
+  const shiftEndThreshold = flexibleOrOvertime
+    ? T.endOfDay(dateKey)
+    : ((sched.scheduledEndAt || nowMs) + 15 * 60 * 1000);
   // Approved full-day leave: the laptop being on is not work. Treated exactly
   // like outside hours (nothing credited, no presence), which every agent
   // version already understands.
   const leaveToday = sched.isWorkingDay ? await schedule.leaveOn(employeeId, dateKey) : null;
   const onLeave = Boolean(leaveToday && leaveToday.fullDay);
-  // Once clocked out (End shift, HR, or the automatic 20:00 clock-out) the day
-  // is over: nothing more is credited and the widget shows "Shift ended".
-  const clockedOut = Boolean(await selectClockOut.get(employeeId, dateKey));
+  // Once clocked out (End shift, HR, or automatic clock-out) the day is over —
+  // except when a flexible-hours or overtime-counted employee returns to active
+  // work later the same evening after an offline post-shift auto-close!
+  let clockOutRow = await selectClockOut.get(employeeId, dateKey);
+  const sentActiveForResume = Math.max(0, parseInt(activeSeconds, 10) || 0);
+  if (
+    !isHistoricalReplay
+    && clockOutRow
+    && sched.flexibleHours
+    && clockOutRow.source === 'SYSTEM'
+    && clockOutRow.created_by === 'system:offline-shift-end'
+    && sentActiveForResume > 0
+    && lockState !== 'LOCKED'
+    && lockState !== 'SLEEPING'
+    && !onLeave
+    && nowMs < T.endOfDay(dateKey)
+  ) {
+    const resumed = await attendance.resumeDay(employeeId, {
+      nowMs,
+      actor: 'system:flexible-evening-return',
+      byHr: false,
+      creditGap: false,
+    });
+    if (resumed && resumed.ok) {
+      clockOutRow = null;
+    }
+  }
+  const clockedOut = Boolean(clockOutRow);
   const isWithinWorkingHours = sched.isWorkingDay && !onLeave && !clockedOut
     && (nowMs >= shiftStartThreshold && nowMs <= shiftEndThreshold);
   const outsideWorkingHours = !isWithinWorkingHours;
+
+  // Target day evaluation (equals today for live heartbeats, or the past day/minute
+  // for offline-queued heartbeats replayed with `observedAt` after an outage).
+  const targetSched = targetDateKey === dateKey ? sched : await schedule.resolve(employeeId, targetDateKey);
+  const targetFlexibleOrOvertime = Boolean(targetSched.flexibleHours || targetSched.overtimeCounted);
+  const targetShiftStartThreshold = targetSched.flexibleHours
+    ? T.startOfDay(targetDateKey)
+    : ((targetSched.scheduledStartAt || eventAtMs) - 15 * 60 * 1000);
+  const targetShiftEndThreshold = targetFlexibleOrOvertime
+    ? T.endOfDay(targetDateKey)
+    : ((targetSched.scheduledEndAt || eventAtMs) + 15 * 60 * 1000);
+  const targetLeave = targetDateKey === dateKey
+    ? leaveToday
+    : (targetSched.isWorkingDay ? await schedule.leaveOn(employeeId, targetDateKey) : null);
+  const targetOnLeave = Boolean(targetLeave && targetLeave.fullDay);
+  const targetClockOutRow = targetDateKey === dateKey
+    ? clockOutRow
+    : await selectClockOut.get(employeeId, targetDateKey);
+  let targetClockedOut = Boolean(targetClockOutRow);
+  if (isHistoricalReplay && targetClockOutRow) {
+    if (targetClockOutRow.source === 'SYSTEM' && eventAtMs < Number(targetClockOutRow.created_at || Infinity)) {
+      // System auto-clock-out happened AFTER this offline-queued interval was worked
+      targetClockedOut = false;
+    } else {
+      targetClockedOut = eventAtMs > Number(targetClockOutRow.occurred_at || 0);
+    }
+  }
+  const targetWithinWorkingHours = targetSched.isWorkingDay && !targetOnLeave && !targetClockedOut
+    && (eventAtMs >= targetShiftStartThreshold && eventAtMs <= targetShiftEndThreshold);
+  const targetOutsideWorkingHours = !targetWithinWorkingHours;
 
   const empRow = await db.prepare('SELECT app_tracking_enabled, screenshot_enabled, screenshot_interval_minutes, screenshot_mode, work_mode, remote_allowed FROM employees WHERE id = ?').get(employeeId);
   const appTrackingEnabled = empRow ? (empRow.app_tracking_enabled !== 0) : true;
@@ -382,7 +506,7 @@ router.post('/heartbeat', requireDevice, async (req, res) => {
   const screenshotMode = empRow ? (empRow.screenshot_mode || 'ACTIVE_ONLY') : 'ACTIVE_ONLY';
   // Approved work from home makes an office-based employee remote for the day.
   const isRemoteWorker = Boolean(empRow && (empRow.work_mode === 'REMOTE' || empRow.work_mode === 'HYBRID' || empRow.remote_allowed === 1))
-    || await schedule.wfhOn(employeeId, dateKey);
+    || await schedule.wfhOn(employeeId, targetDateKey);
 
   // 3. In-Office Verification (Multi-Signal: Direct BSSID, Air Proximity Beacon, Office Subnet, Office SSID)
   const locationVerdict = presence.classifyLocation({
@@ -405,18 +529,22 @@ router.post('/heartbeat', requireDevice, async (req, res) => {
   // A break left open on an earlier day is closed first: otherwise it makes
   // every heartbeat count as break time indefinitely.
   try { await attendance.closeStaleBreaks(employeeId, nowMs); } catch (_) {}
-  const activeBreak = await db.prepare(
-    'SELECT * FROM break_records WHERE employee_id = ? AND ended_at IS NULL'
-  ).get(employeeId);
+  const activeBreak = isHistoricalReplay
+    ? await db.prepare(
+      'SELECT * FROM break_records WHERE employee_id = ? AND date_key = ? AND started_at <= ? AND (ended_at IS NULL OR ended_at > ?) LIMIT 1'
+    ).get(employeeId, targetDateKey, eventAtMs, eventAtMs)
+    : await db.prepare(
+      'SELECT * FROM break_records WHERE employee_id = ? AND ended_at IS NULL'
+    ).get(employeeId);
   const breakRecordTaken = await db.prepare(
     'SELECT id FROM break_records WHERE employee_id = ? AND date_key = ? AND ended_at IS NOT NULL LIMIT 1'
-  ).get(employeeId, dateKey);
+  ).get(employeeId, targetDateKey);
 
   // 5. Determine current status
   let status = 'ACTIVE';
-  if (clockedOut) {
+  if (targetClockedOut) {
     status = 'CHECKED_OUT';
-  } else if (outsideWorkingHours) {
+  } else if (targetOutsideWorkingHours) {
     status = 'OUTSIDE_HOURS';
   } else if (activeBreak || (isManualBreak && !breakRecordTaken)) {
     status = 'ON_BREAK';
@@ -433,14 +561,14 @@ router.post('/heartbeat', requireDevice, async (req, res) => {
   // Friday prayers (13:00-14:00 office time): idle or locked counts as active.
   // Also the 15 minutes after each daily namaz (no button to press: idle or a
   // locked laptop in that window counts as working). A break stays a break.
-  const inPrayerHour = schedule.prayerRangesOverlapMs(dateKey, nowMs - 1, nowMs) > 0;
+  const inPrayerHour = schedule.prayerRangesOverlapMs(targetDateKey, eventAtMs - 1, eventAtMs) > 0;
   if (inPrayerHour && (status === 'IDLE' || status === 'AWAY')) status = 'ACTIVE';
 
   // 6. Retroactive Arrival Reconciliation & Presence Logging
   // If this device was actively working earlier this morning while not yet verified
   // (e.g. while Windows was still on phone hotspot), and is now confirmed IN_OFFICE:
   // backfill a presence event at the original session creation time so true arrival is credited.
-  const existing = await db.prepare('SELECT * FROM workstation_sessions WHERE device_id = ? AND session_date = ?').get(deviceId, dateKey);
+  const existing = await db.prepare('SELECT * FROM workstation_sessions WHERE device_id = ? AND session_date = ?').get(deviceId, targetDateKey);
   let reconciledActiveSeconds = 0;
 
   // Arrival before the working window opens (e.g. laptop started at 10:20 for
@@ -453,8 +581,8 @@ router.post('/heartbeat', requireDevice, async (req, res) => {
   // a laptop left on overnight can't fake an arrival.
   const sentActive = Math.max(0, parseInt(activeSeconds, 10) || 0);
   const isStartupProbe = Number(activeSeconds) === 0 && Number(idleSeconds) === 0;
-  const earlyArrival = inOffice && sched.isWorkingDay && !onLeave && !clockedOut && sched.scheduledStartAt
-    && nowMs < shiftStartThreshold && nowMs >= sched.scheduledStartAt - 3 * 60 * 60 * 1000
+  const earlyArrival = inOffice && targetSched.isWorkingDay && !targetOnLeave && !targetClockedOut && targetSched.scheduledStartAt
+    && eventAtMs < targetShiftStartThreshold && eventAtMs >= targetSched.scheduledStartAt - 3 * 60 * 60 * 1000
     && lockState !== 'LOCKED' && lockState !== 'SLEEPING'
     && (sentActive > 0 || isStartupProbe);
   if (earlyArrival) {
@@ -462,15 +590,15 @@ router.post('/heartbeat', requireDevice, async (req, res) => {
       await presence.recordEvent({
         employeeId, deviceId, source: 'DESKTOP_AGENT', srcIp, localIp,
         bssid: connectedBssid, ssid: effectiveSsid, visibleOfficeBssids, mac: currentWifiMac,
-        observedAt: nowMs, location: 'OFFICE', note: 'Desktop Agent (arrival before shift)',
+        observedAt: eventAtMs, location: 'OFFICE', note: 'Desktop Agent (arrival before shift)',
       });
-      await presence.recomputeDay(employeeId, dateKey, nowMs);
+      await presence.recomputeDay(employeeId, targetDateKey, nowMs);
     } catch (_) {}
   }
 
-  if (isVerifiedWork && !outsideWorkingHours) {
+  if (isVerifiedWork && !targetOutsideWorkingHours) {
     if (inOffice && existing && (existing.in_office === 0 || (Number(existing.unverified_seconds || 0) > 0))) {
-      const sessionAgeMs = nowMs - Number(existing.created_at);
+      const sessionAgeMs = eventAtMs - Number(existing.created_at);
       const twoHoursMs = 2 * 60 * 60 * 1000;
       if (sessionAgeMs > 60000 && sessionAgeMs <= twoHoursMs) {
         try {
@@ -496,13 +624,16 @@ router.post('/heartbeat', requireDevice, async (req, res) => {
     // Back on office Wi-Fi after working off it (the office network dropped,
     // a hotspot): the unbroken stretch becomes presence (fillOffNetworkStretch).
     if (inOffice) {
-      try { await fillOffNetworkStretch({ employeeId, deviceId, dateKey, nowMs }); } catch (err) {
+      try { await fillOffNetworkStretch({ employeeId, deviceId, dateKey: targetDateKey, nowMs: eventAtMs }); } catch (err) {
         console.error('[desktop/heartbeat] off-network fill:', err.message);
       }
     }
 
     if (status === 'ACTIVE' || status === 'IDLE') {
       try {
+        if (isHistoricalReplay && targetClockOutRow && targetClockOutRow.source === 'SYSTEM') {
+          await reconcileReplaySystemClockOut(targetClockOutRow, targetDateKey, eventAtMs, targetSched);
+        }
         await presence.recordEvent({
           employeeId,
           deviceId,
@@ -513,14 +644,14 @@ router.post('/heartbeat', requireDevice, async (req, res) => {
           ssid: effectiveSsid,
           visibleOfficeBssids,
           mac: currentWifiMac,
-          observedAt: nowMs,
+          observedAt: eventAtMs,
           location: inOffice ? 'OFFICE' : 'REMOTE_VERIFIED',
-          note: `Desktop Agent (${status}${inOffice ? '' : ' - Remote'})`,
+          note: `Desktop Agent (${status}${isHistoricalReplay ? ' - Offline Synced' : ''}${inOffice ? '' : ' - Remote'})`,
         });
-        await presence.recomputeDay(employeeId, dateKey, nowMs);
+        await presence.recomputeDay(employeeId, targetDateKey, nowMs);
       } catch (_) {}
     }
-  } else if (!outsideWorkingHours && (status === 'ACTIVE' || status === 'IDLE')) {
+  } else if (!targetOutsideWorkingHours && (status === 'ACTIVE' || status === 'IDLE')) {
     // In use but not on the office network (and not remote): recorded as
     // OFF_NETWORK, which never counts as presence by itself. If the laptop
     // comes back onto office Wi-Fi without a break in its heartbeats, that
@@ -529,13 +660,13 @@ router.post('/heartbeat', requireDevice, async (req, res) => {
       await presence.recordEvent({
         employeeId, deviceId, source: 'DESKTOP_AGENT', srcIp, localIp,
         bssid: connectedBssid, ssid: effectiveSsid, visibleOfficeBssids, mac: currentWifiMac,
-        observedAt: nowMs, location: 'OFF_NETWORK', note: `Desktop Agent (${status} - off office network)`,
+        observedAt: eventAtMs, location: 'OFF_NETWORK', note: `Desktop Agent (${status} - off office network)`,
       });
     } catch (_) {}
   }
 
-  // 7. Upsert workstation session for today
-  const sessionId = `ws_${deviceId}_${dateKey}_${crypto.randomUUID().slice(0, 8)}`;
+  // 7. Upsert workstation session for targetDateKey
+  const sessionId = `ws_${deviceId}_${targetDateKey}_${crypto.randomUUID().slice(0, 8)}`;
   const numActive = Math.max(0, parseInt(activeSeconds, 10) || 0);
   const numIdle = Math.max(0, parseInt(idleSeconds, 10) || 0);
   // Explicit zeros are the agent's start-up / sync status probe and carry no
@@ -549,7 +680,7 @@ router.post('/heartbeat', requireDevice, async (req, res) => {
   let effectiveBreak = 0;
   let addUnverified = 0;
 
-  if (outsideWorkingHours) {
+  if (targetOutsideWorkingHours) {
     // Outside working hours: do not credit shift worked minutes
     effectiveActive = 0;
     effectiveIdle = 0;
@@ -574,10 +705,10 @@ router.post('/heartbeat', requireDevice, async (req, res) => {
   // Idle seconds that fall inside the Friday prayer hour are credited as active
   // (or unverified, like any active time off the office network).
   if (effectiveIdle > 0) {
-    const prevAt = existing && existing.last_heartbeat_at ? Number(existing.last_heartbeat_at) : null;
-    const spanMs = Math.min(batchTotal * 1000 || 60000, prevAt ? Math.max(0, nowMs - prevAt) : 60000, 15 * 60000);
+    const prevAt = !isHistoricalReplay && existing && existing.last_heartbeat_at ? Number(existing.last_heartbeat_at) : null;
+    const spanMs = Math.min(batchTotal * 1000 || 60000, prevAt ? Math.max(0, eventAtMs - prevAt) : 60000, 15 * 60000);
     // Friday prayer hour and confirmed ("Are you there?" -> Yes) stretches.
-    const prayerIdle = Math.min(effectiveIdle, Math.round((await idleExemptMs(deviceId, dateKey, nowMs - spanMs, nowMs)) / 1000));
+    const prayerIdle = Math.min(effectiveIdle, Math.round((await idleExemptMs(deviceId, targetDateKey, eventAtMs - spanMs, eventAtMs)) / 1000));
     if (prayerIdle > 0) {
       effectiveIdle -= prayerIdle;
       if (isVerifiedWork) effectiveActive += prayerIdle; else addUnverified += prayerIdle;
@@ -587,8 +718,9 @@ router.post('/heartbeat', requireDevice, async (req, res) => {
   const inOfficeFlag = inOffice ? 1 : (isRemoteWorker ? 2 : 0);
 
   logHeartbeat(deviceId, {
-    at: nowMs,
-    sinceLastSeconds: existing && existing.last_heartbeat_at ? Math.round((nowMs - Number(existing.last_heartbeat_at)) / 1000) : null,
+    at: eventAtMs,
+    receivedAt: isHistoricalReplay ? nowMs : undefined,
+    sinceLastSeconds: existing && existing.last_heartbeat_at ? Math.round((eventAtMs - Number(existing.last_heartbeat_at)) / 1000) : null,
     sentActive: numActive, sentIdle: numIdle,
     status, eventId: eventId || null,
     version: String(req.get('x-agent-version') || '').slice(0, 32) || null,
@@ -596,14 +728,19 @@ router.post('/heartbeat', requireDevice, async (req, res) => {
   });
 
   // Laptop counters can never exceed the time that has actually passed since
-  // the session began (+2 min slack). Active + idle + break had drifted above
-  // wall-clock time (e.g. 525 min counted in 479 elapsed); duplicate or
-  // replayed heartbeats can't inflate them past this. Replays later in the
-  // day still fit, because elapsed time keeps growing.
+  // the session began (+2 min slack). If an earlier offline heartbeat replays
+  // after a later live heartbeat already created the session row, anchor the
+  // session start to the earliest observed interval start so queued work is not
+  // falsely clipped while still bounding total credited time to wall-clock elapsed.
+  const earliestSessionStartMs = isHistoricalReplay
+    ? Math.max(T.startOfDay(targetDateKey), eventAtMs - Math.min(Math.max(batchTotal, 60), 120) * 1000)
+    : eventAtMs;
   if (existing) {
     const counted = Number(existing.active_seconds || 0) + Number(existing.idle_seconds || 0)
       + Number(existing.break_seconds || 0) + Number(existing.unverified_seconds || 0);
-    const allowed = Math.max(0, Math.floor((nowMs - Number(existing.created_at)) / 1000) + 120 - counted);
+    const effectiveStartMs = Math.min(Number(existing.created_at), earliestSessionStartMs);
+    const effectiveEndMs = Math.max(eventAtMs, Math.min(nowMs, T.endOfDay(targetDateKey)));
+    const allowed = Math.max(0, Math.floor((effectiveEndMs - effectiveStartMs) / 1000) + 120 - counted);
     const adding = effectiveActive + effectiveIdle + effectiveBreak + addUnverified;
     if (adding > allowed) {
       const f = adding > 0 ? allowed / adding : 0;
@@ -638,34 +775,34 @@ router.post('/heartbeat', requireDevice, async (req, res) => {
   // middle of an interval: it is at the START when idle was already running
   // (the previous heartbeat ended idle, or a break ended in this interval)
   // and at the END otherwise.
-  if (!outsideWorkingHours && (status === 'IDLE' || status === 'AWAY' || (status === 'ACTIVE' && numIdle > 0))) {
+  if (!targetOutsideWorkingHours && (status === 'IDLE' || status === 'AWAY' || (status === 'ACTIVE' && numIdle > 0))) {
     try {
-      const prevAt = existing && existing.last_heartbeat_at ? Number(existing.last_heartbeat_at) : null;
-      const intervalMs = Math.min(batchTotal * 1000 || 60000, prevAt ? Math.max(0, nowMs - prevAt) : 60000, 15 * 60000);
+      const prevAt = !isHistoricalReplay && existing && existing.last_heartbeat_at ? Number(existing.last_heartbeat_at) : null;
+      const intervalMs = Math.min(batchTotal * 1000 || 60000, prevAt ? Math.max(0, eventAtMs - prevAt) : 60000, 15 * 60000);
       if (status !== 'ACTIVE') {
-        await recordIdleSpan({ deviceId, employeeId, dateKey, startAt: nowMs - intervalMs, endAt: nowMs, kind: status, nowMs });
+        await recordIdleSpan({ deviceId, employeeId, dateKey: targetDateKey, startAt: eventAtMs - intervalMs, endAt: eventAtMs, kind: status, nowMs });
       } else {
         const idleMs = Math.min(numIdle * 1000, intervalMs);
-        const intervalStart = nowMs - intervalMs;
-        const lastSpan = await selectLastIdleSpan.get(deviceId, dateKey);
+        const intervalStart = eventAtMs - intervalMs;
+        const lastSpan = await selectLastIdleSpan.get(deviceId, targetDateKey);
         const idleWasRunning = (lastSpan && Number(lastSpan.end_at) >= intervalStart - 2000)
-          || Boolean(await selectBreakEndedBetween.get(employeeId, intervalStart, nowMs));
+          || Boolean(await selectBreakEndedBetween.get(employeeId, intervalStart, eventAtMs));
         // The first heartbeat of the day, or one after a long silence, comes
         // from a laptop that was off or asleep: its idle seconds are that
         // sleep, before the person sat down, and its active seconds are the
         // last part. (Placing that idle at the end marked people idle, and not
         // counting, in their first minute every morning.)
-        const sleptBefore = !prevAt || nowMs - prevAt > 3 * 60000;
+        const sleptBefore = !isHistoricalReplay && (!prevAt || eventAtMs - prevAt > 3 * 60000);
         let startAt, endAt;
         if (sleptBefore) {
-          endAt = nowMs - numActive * 1000;
+          endAt = eventAtMs - numActive * 1000;
           startAt = Math.max(endAt - Math.min(numIdle * 1000, 15 * 60000), prevAt || 0);
         } else {
-          startAt = idleWasRunning ? intervalStart : nowMs - idleMs;
+          startAt = idleWasRunning ? intervalStart : eventAtMs - idleMs;
           endAt = startAt + idleMs;
         }
         if (endAt > startAt) {
-          await recordIdleSpan({ deviceId, employeeId, dateKey, startAt, endAt, kind: 'IDLE', nowMs });
+          await recordIdleSpan({ deviceId, employeeId, dateKey: targetDateKey, startAt, endAt, kind: 'IDLE', nowMs });
         }
       }
     } catch (err) {
@@ -673,8 +810,14 @@ router.post('/heartbeat', requireDevice, async (req, res) => {
     }
   }
 
+  // Optional Native Windows GetIfTable2 interface traffic counters
+  const netStats = req.body?.netStats && typeof req.body.netStats === 'object' ? req.body.netStats : null;
+  const addNetRxBytes = netStats ? Math.max(0, parseInt(netStats.rxBytes, 10) || 0) : 0;
+  const addNetTxBytes = netStats ? Math.max(0, parseInt(netStats.txBytes, 10) || 0) : 0;
+
   try {
     if (existing) {
+      const keepStatus = isHistoricalReplay && existing.status === 'CHECKED_OUT' ? existing.status : status;
       await db.prepare(`
         UPDATE workstation_sessions
         SET status = ?,
@@ -682,23 +825,27 @@ router.post('/heartbeat', requireDevice, async (req, res) => {
             idle_seconds = idle_seconds + ?,
             break_seconds = break_seconds + ?,
             unverified_seconds = CASE WHEN ? = 1 THEN 0 ELSE COALESCE(unverified_seconds, 0) + ? END,
-            lock_state = ?,
-            connected_bssid = ?,
-            in_office = ?,
-            last_heartbeat_at = ?,
+            lock_state = CASE WHEN ? >= COALESCE(last_heartbeat_at, 0) THEN ? ELSE lock_state END,
+            connected_bssid = COALESCE(?, connected_bssid),
+            in_office = CASE WHEN ? IN (1, 2) THEN ? ELSE in_office END,
+            created_at = LEAST(created_at, ?),
+            last_heartbeat_at = GREATEST(COALESCE(last_heartbeat_at, 0), ?),
             updated_at = ?
         WHERE id = ?
       `).run(
-        status,
+        keepStatus,
         effectiveActive,
         effectiveIdle,
         effectiveBreak,
         isVerifiedWork ? 1 : 0,
         addUnverified,
+        eventAtMs,
         lockState,
         connectedBssid,
         inOfficeFlag,
-        nowMs,
+        inOfficeFlag,
+        earliestSessionStartMs,
+        eventAtMs,
         nowMs,
         existing.id
       );
@@ -714,7 +861,7 @@ router.post('/heartbeat', requireDevice, async (req, res) => {
         deviceId,
         employeeId,
         status,
-        dateKey,
+        targetDateKey,
         effectiveActive,
         effectiveIdle,
         effectiveBreak,
@@ -722,18 +869,32 @@ router.post('/heartbeat', requireDevice, async (req, res) => {
         lockState,
         connectedBssid,
         inOfficeFlag,
-        nowMs,
-        nowMs,
+        eventAtMs,
+        earliestSessionStartMs,
         nowMs
       );
+    }
+    if ((addNetRxBytes > 0 || addNetTxBytes > 0) && isVerifiedWork && targetWithinWorkingHours) {
+      await db.prepare(`
+        UPDATE workstation_sessions
+        SET net_rx_bytes = COALESCE(net_rx_bytes, 0) + ?,
+            net_tx_bytes = COALESCE(net_tx_bytes, 0) + ?
+        WHERE device_id = ? AND session_date = ?
+      `).run(addNetRxBytes, addNetTxBytes, deviceId, targetDateKey).catch(() => {});
+    }
+    if (isHistoricalReplay && (effectiveActive > 0 || effectiveIdle > 0)) {
+      await attendance.recomputeDay(employeeId, targetDateKey, nowMs).catch(() => {});
     }
   } catch (err) {
     console.error('[desktop/heartbeat] session update error:', err);
   }
 
-  // 8. Record Application Usage (Only when in office, active, within working hours, and app tracking is enabled)
+  // 8. Record Application & Domain-Level Website Usage
+  //    Recorded whenever the employee is doing verified work (in-office OR remote/WFH),
+  //    active, within working/flexible hours, and app tracking is enabled.
   const entries = [];
-  if (inOffice && status === 'ACTIVE' && isWithinWorkingHours && appTrackingEnabled) {
+  const domainEntries = [];
+  if (isVerifiedWork && status === 'ACTIVE' && targetWithinWorkingHours && appTrackingEnabled) {
     const appBreakdown = req.body?.appBreakdown;
     let hasBreakdownEntries = false;
     if (appBreakdown && typeof appBreakdown === 'object') {
@@ -754,26 +915,100 @@ router.post('/heartbeat', requireDevice, async (req, res) => {
         entries.push({ name: 'Desktop Active', seconds: effectiveActive });
       }
     }
+
+    // Structured domain-level telemetry (Chromium Extension + Native Windows ETW/IP-Helper)
+    const rawDomains = req.body?.domainBreakdown;
+    if (Array.isArray(rawDomains)) {
+      for (const item of rawDomains) {
+        if (!item || typeof item !== 'object') continue;
+        const cleanDomain = sanitizeDomainName(item.domain);
+        const appLabel = String(item.appName || 'Browser').trim().slice(0, 64) || 'Browser';
+        const secs = Math.max(0, parseInt(item.seconds, 10) || 0);
+        const rx = Math.max(0, parseInt(item.bytesRx, 10) || 0);
+        const tx = Math.max(0, parseInt(item.bytesTx, 10) || 0);
+        const conns = Math.max(0, parseInt(item.connectionsCount, 10) || 0);
+        const srcRaw = String(item.source || 'EXTENSION').toUpperCase();
+        const source = ['EXTENSION', 'ETW_NET', 'TITLE'].includes(srcRaw) ? srcRaw : 'EXTENSION';
+        if (cleanDomain && secs > 0) {
+          domainEntries.push({ domain: cleanDomain, appName: appLabel, source, seconds: secs, bytesRx: rx, bytesTx: tx, connectionsCount: conns });
+        }
+      }
+    }
+
+    // Backfill structured domain rows if an older agent sent "domain.com (Chrome)" in appBreakdown without domainBreakdown
+    if (domainEntries.length === 0) {
+      for (const e of entries) {
+        const parsed = extractDomainFromAppLabel(e.name);
+        if (parsed) {
+          domainEntries.push({
+            domain: parsed.domain,
+            appName: parsed.browser,
+            source: 'TITLE',
+            seconds: e.seconds,
+            bytesRx: 0,
+            bytesTx: 0,
+            connectionsCount: 0,
+          });
+        }
+      }
+    }
   }
 
   for (const entry of entries) {
-    const appUsageId = `app_${deviceId}_${dateKey}_${crypto.createHash('md5').update(entry.name).digest('hex').slice(0, 8)}`;
+    const appUsageId = `app_${deviceId}_${targetDateKey}_${crypto.createHash('md5').update(entry.name).digest('hex').slice(0, 8)}`;
     try {
-      const existingApp = await db.prepare('SELECT id, active_seconds FROM workstation_app_usage WHERE device_id = ? AND session_date = ? AND app_name = ?').get(deviceId, dateKey, entry.name);
+      const existingApp = await db.prepare('SELECT id, active_seconds FROM workstation_app_usage WHERE device_id = ? AND session_date = ? AND app_name = ?').get(deviceId, targetDateKey, entry.name);
       if (existingApp) {
         await db.prepare(`
           UPDATE workstation_app_usage
-          SET active_seconds = active_seconds + ?, last_used_at = ?
+          SET active_seconds = active_seconds + ?, last_used_at = GREATEST(COALESCE(last_used_at, 0), ?)
           WHERE id = ?
-        `).run(entry.seconds, nowMs, existingApp.id);
+        `).run(entry.seconds, eventAtMs, existingApp.id);
       } else {
         await db.prepare(`
           INSERT INTO workstation_app_usage (id, employee_id, device_id, session_date, app_name, active_seconds, last_used_at)
           VALUES (?, ?, ?, ?, ?, ?, ?)
-        `).run(appUsageId, employeeId, deviceId, dateKey, entry.name, entry.seconds, nowMs);
+        `).run(appUsageId, employeeId, deviceId, targetDateKey, entry.name, entry.seconds, eventAtMs);
       }
     } catch (err) {
       console.error('[desktop/heartbeat] app_usage error:', err);
+    }
+  }
+
+  for (const dEntry of domainEntries) {
+    const domId = `dom_${deviceId}_${targetDateKey}_${crypto.createHash('md5').update(`${dEntry.domain}|${dEntry.appName}`).digest('hex').slice(0, 10)}`;
+    try {
+      await db.prepare(`
+        INSERT INTO workstation_domain_usage (
+          id, employee_id, device_id, session_date, domain, app_name, source,
+          active_seconds, bytes_rx, bytes_tx, connections_count, last_visited_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (device_id, session_date, domain, app_name) DO UPDATE SET
+          active_seconds = workstation_domain_usage.active_seconds + EXCLUDED.active_seconds,
+          bytes_rx = workstation_domain_usage.bytes_rx + EXCLUDED.bytes_rx,
+          bytes_tx = workstation_domain_usage.bytes_tx + EXCLUDED.bytes_tx,
+          connections_count = GREATEST(workstation_domain_usage.connections_count, EXCLUDED.connections_count),
+          source = CASE WHEN EXCLUDED.source = 'EXTENSION' THEN 'EXTENSION' ELSE workstation_domain_usage.source END,
+          last_visited_at = GREATEST(workstation_domain_usage.last_visited_at, EXCLUDED.last_visited_at)
+      `).run(
+        domId,
+        employeeId,
+        deviceId,
+        targetDateKey,
+        dEntry.domain,
+        dEntry.appName,
+        dEntry.source,
+        dEntry.seconds,
+        dEntry.bytesRx,
+        dEntry.bytesTx,
+        dEntry.connectionsCount,
+        eventAtMs,
+      );
+    } catch (err) {
+      // Tolerate environments where migration 044 has not yet run
+      if (!String(err?.message || '').includes('workstation_domain_usage')) {
+        console.error('[desktop/heartbeat] domain_usage error:', err.message);
+      }
     }
   }
 
@@ -1004,8 +1239,9 @@ router.post('/sync-batch', requireDevice, async (req, res) => {
     const numActive = Math.max(0, parseInt(evt.activeSeconds || evt.active_seconds, 10) || 0);
     const numIdle = Math.max(0, parseInt(evt.idleSeconds || evt.idle_seconds, 10) || 0);
 
-    const shiftStart = (evSched.scheduledStartAt || nowMs) - 15 * 60 * 1000;
-    const shiftEnd = (evSched.scheduledEndAt || nowMs) + 15 * 60 * 1000;
+    const evFlexOrOt = Boolean(evSched.flexibleHours || evSched.overtimeCounted);
+    const shiftStart = evSched.flexibleHours ? T.startOfDay(evtDateKey) : ((evSched.scheduledStartAt || evtObserved) - 15 * 60 * 1000);
+    const shiftEnd = evFlexOrOt ? T.endOfDay(evtDateKey) : ((evSched.scheduledEndAt || evtObserved) + 15 * 60 * 1000);
     const isWithinHours = evSched.isWorkingDay && (evtObserved >= shiftStart && evtObserved <= shiftEnd);
 
     let effectiveActive = 0;
@@ -1014,6 +1250,10 @@ router.post('/sync-batch', requireDevice, async (req, res) => {
     if (verified && isWithinHours) {
       effectiveActive = numActive;
       try {
+        const evOut = await selectClockOut.get(employeeId, evtDateKey);
+        if (evOut && evOut.source === 'SYSTEM' && evtObserved < Number(evOut.created_at || Infinity)) {
+          await reconcileReplaySystemClockOut(evOut, evtDateKey, evtObserved, evSched);
+        }
         await presence.recordEvent({
           employeeId,
           deviceId,

@@ -41,6 +41,8 @@ interface DayDetailPanelProps {
   onViewScreenshots: (dateKey: string) => void;
   /** After HR corrects the day's leave, so the month and day reload. */
   onLeaveChanged?: () => void;
+  /** Opens the HR Break editor pre-targeted to this day. */
+  onEditBreak?: (dateKey: string) => void;
 }
 
 const CORRECTION_TONE: Record<string, string> = {
@@ -154,6 +156,7 @@ export function DayDetailPanel({
   onNext,
   onViewScreenshots,
   onLeaveChanged,
+  onEditBreak,
 }: DayDetailPanelProps) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [leaveBusy, setLeaveBusy] = useState(false);
@@ -401,7 +404,20 @@ export function DayDetailPanel({
           <Section
             title="Breaks"
             icon={<CoffeeIcon className="h-4 w-4" />}
-            aside={<span className="text-[11px] text-slate-400">{detail.breaks.length}</span>}
+            aside={
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-slate-400">{detail.breaks.length}</span>
+                {onEditBreak && (
+                  <button
+                    type="button"
+                    onClick={() => onEditBreak(dateKey)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/20 transition cursor-pointer"
+                  >
+                    <PencilIcon className="h-3 w-3" /> Edit Break
+                  </button>
+                )}
+              </div>
+            }
           >
             {detail.breaks.length === 0 ? (
               <p className="text-xs text-slate-400">No breaks were recorded.</p>

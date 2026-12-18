@@ -300,15 +300,25 @@ test('laptop counters can never exceed the time that has passed', async () => {
   assert.ok(counted <= (clock - Number(ws.created_at)) / 1000 + 120, `counted ${counted}s`);
 });
 
-test('an hour after the shift ends, anyone not clocked out is clocked out automatically', async () => {
+test('an hour after the shift ends, anyone not clocked out is clocked out automatically (and immediately once offline)', async () => {
   const p = await shared();
   await heartbeat(p.laptop, { activeSeconds: 60, idleSeconds: 0, localIp: '192.168.18.46' });
   const jobs = require('../src/jobs');
+  const presence = require('../src/domain/presence');
   const saved = clock;
   try {
-    clock = Date.UTC(2026, 8, 23, 14, 30, 0);          // 19:30 PKT: not yet
-    assert.equal(await jobs.autoClockOut(clock), 0);
-    clock = Date.UTC(2026, 8, 23, 15, 1, 0);           // 20:01 PKT
+    clock = Date.UTC(2026, 8, 23, 14, 30, 0);          // 19:30 PKT: keep p online on office Wi-Fi -> not yet clocked out!
+    await presence.recordEvent({
+      employeeId: p.employeeId,
+      source: 'APP',
+      location: 'OFFICE',
+      observedAt: clock - 30_000,
+    });
+    await jobs.autoClockOut(clock);
+    const outWhileOnline = await db.prepare(`SELECT occurred_at FROM attendance_events WHERE employee_id = ? AND event_type = 'CLOCK_OUT'`).all(p.employeeId);
+    assert.equal(outWhileOnline.length, 0, 'still online at 19:30 PKT is not clocked out until offline or the 20:00 cap');
+
+    clock = Date.UTC(2026, 8, 23, 15, 1, 0);           // 20:01 PKT: hard 1-hour safety cap closes even if left online
     assert.ok(await jobs.autoClockOut(clock) >= 1);
     const out = await db.prepare(`SELECT occurred_at FROM attendance_events WHERE employee_id = ? AND event_type = 'CLOCK_OUT'`).all(p.employeeId);
     assert.equal(out.length, 1);

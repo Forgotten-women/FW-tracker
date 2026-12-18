@@ -153,8 +153,9 @@ async function selfClockOutRefusal(employeeId, nowMs = T.now()) {
   return null;
 }
 
-// Only a clock-out the employee made themselves can be resumed by them; one by
-// HR or the automatic 20:00 clock-out only by HR.
+// Only a clock-out the employee made themselves (or an offline post-shift auto-close
+// on a flexible/overtime day) can be resumed by them; one by HR or the hard 1-hour
+// post-shift automatic clock-out only by HR.
 const SELF_CLOCK_OUT_SOURCES = ['DESKTOP_AGENT', 'MOBILE_APP'];
 const RESUME_UNTIL_AFTER_SHIFT_MS = 60 * 60 * 1000;
 const RESUME_PRESENCE_STEP_MS = 5 * MIN;
@@ -162,10 +163,12 @@ const RESUME_PRESENCE_STEP_MS = 5 * MIN;
 /**
  * Reopen today's working day after a clock-out: the CLOCK_OUT is voided
  * (audited) and the day counts again from now. Until the automatic clock-out
- * time (shift end + 1 h), after which the automatic clock-out would close it
- * again at once.
+ * time (shift end + 1 h for fixed shifts, or end of day for flexible/overtime),
+ * after which the automatic clock-out would close it again at once.
  *
- * An employee may only undo their own End shift. HR (byHr) may reopen any
+ * An employee may undo their own End shift, or reopen an offline post-shift
+ * auto-clock-out (`created_by = 'system:offline-shift-end'`) when they have
+ * `flexibleHours` or `overtimeCounted` enabled. HR (byHr) may reopen any
  * clock-out, and with creditGap records the person as present from the
  * clock-out until now (presence entered by HR every 5 minutes, so it forms one
  * session) for when they were working all along. Without it the time between
@@ -174,18 +177,24 @@ const RESUME_PRESENCE_STEP_MS = 5 * MIN;
 async function resumeDay(employeeId, { nowMs = T.now(), actor = 'employee', byHr = false, creditGap = false } = {}) {
   const dateKey = T.dateKey(nowMs);
   const out = await db.prepare(`
-    SELECT id, source, occurred_at FROM attendance_events
+    SELECT id, source, occurred_at, created_by FROM attendance_events
     WHERE employee_id = ? AND date_key = ? AND event_type = 'CLOCK_OUT' AND voided_at IS NULL
     ORDER BY occurred_at DESC LIMIT 1
   `).get(employeeId, dateKey);
   if (!out) {
     return { ok: false, reason: 'NOT_CLOCKED_OUT', message: byHr ? 'This shift is not ended, so there is nothing to resume.' : 'Your shift is not ended, so there is nothing to resume.' };
   }
-  if (!byHr && !SELF_CLOCK_OUT_SOURCES.includes(out.source)) {
+  const s = await schedule.resolve(employeeId, dateKey);
+  const allowEveningResume = Boolean(s.flexibleHours || s.overtimeCounted);
+  const isResumableOfflineClose = allowEveningResume && out.source === 'SYSTEM' && out.created_by === 'system:offline-shift-end';
+
+  if (!byHr && !SELF_CLOCK_OUT_SOURCES.includes(out.source) && !isResumableOfflineClose) {
     return { ok: false, reason: 'NOT_YOURS', message: 'Your day was closed by HR or automatically, so only HR can reopen it.' };
   }
-  const s = await schedule.resolve(employeeId, dateKey);
-  if (!s.isWorkingDay || !s.scheduledEndAt || nowMs >= s.scheduledEndAt + RESUME_UNTIL_AFTER_SHIFT_MS) {
+  const latestResumeAt = allowEveningResume
+    ? T.endOfDay(dateKey)
+    : ((s.scheduledEndAt || 0) + RESUME_UNTIL_AFTER_SHIFT_MS);
+  if (!s.isWorkingDay || !s.scheduledEndAt || nowMs >= latestResumeAt) {
     return {
       ok: false, reason: 'SHIFT_OVER',
       message: byHr
@@ -317,7 +326,12 @@ const selectIdleSpans = db.prepare(`
   WHERE employee_id = ? AND date_key = ? ORDER BY start_at
 `);
 const selectLaptopActive = db.prepare(`
-  SELECT COALESCE(SUM(active_seconds), 0) AS s FROM workstation_sessions
+  SELECT
+    COALESCE(SUM(active_seconds), 0) AS s,
+    COALESCE(SUM(CASE WHEN in_office IN (1, 2) THEN active_seconds ELSE 0 END), 0) AS verified_s,
+    MIN(CASE WHEN in_office IN (1, 2) AND active_seconds > 0 THEN created_at ELSE NULL END) AS first_verified_at,
+    MAX(CASE WHEN in_office IN (1, 2) AND active_seconds > 0 THEN last_heartbeat_at ELSE NULL END) AS last_verified_at
+  FROM workstation_sessions
   WHERE employee_id = ? AND session_date = ?
 `);
 
@@ -387,7 +401,8 @@ function prayerGapExemptMs(dateKey, gapStart, from, to) {
  */
 function buildDayView({
   employeeId, dateKey, s, presence, breaks, manualIn, manualOut, onLeave,
-  idleSpans, laptopActiveSeconds, nowMs,
+  idleSpans, laptopActiveSeconds, laptopVerifiedActiveSeconds = 0,
+  laptopFirstVerifiedAt = null, laptopLastVerifiedAt = null, nowMs,
 }) {
   const dayStart = T.startOfDay(dateKey);
   const dayEnd = T.endOfDay(dateKey);
@@ -455,7 +470,37 @@ function buildDayView({
   let idleMinutes = toMinutes(idleMs);
   let breakMinutes = toMinutes(totalMs(B_));
   let workedMinutes = Math.max(0, presentMinutes - toMinutes(breakInPresenceMs) - idleMinutes + adjustment);
-  if (onLeave) { workedMinutes = 0; breakMinutes = 0; presentMinutes = 0; idleMinutes = 0; }
+  let bridgedLaptopMinutes = 0;
+
+  // Bridge verified workstation active continuity across mid-day presence holes
+  // (e.g. an internet/Wi-Fi drop where offline heartbeats credited verified
+  // active_seconds on an older agent without backdated presence timestamps).
+  const verifiedSec = Number(laptopVerifiedActiveSeconds || 0);
+  if (!onLeave && verifiedSec > 0 && sessions.length > 0 && winEnd > winStart) {
+    const firstRawAt = Math.min(sessions[0][0], Number(laptopFirstVerifiedAt) || sessions[0][0]);
+    const lastRawAt = Math.max(sessions[sessions.length - 1][1], Number(laptopLastVerifiedAt) || 0);
+    const spanStart = Math.max(winStart, firstRawAt);
+    const spanEnd = Math.min(winEnd, lastRawAt);
+    if (spanEnd > spanStart) {
+      const earliestCreditAt = (shift && !flexibleHours) ? (s.scheduledStartAt - 15 * MIN) : dayStart;
+      const latestCreditAt = (shift && !flexibleHours) ? (s.scheduledEndAt + 15 * MIN) : dayEnd;
+      const preWinPossibleMs = Math.max(0, Math.min(winStart, lastRawAt) - Math.max(earliestCreditAt, firstRawAt));
+      const postWinPossibleMs = Math.max(0, Math.min(latestCreditAt, lastRawAt) - winEnd);
+      const inWindowVerifiedMs = Math.max(0, verifiedSec * 1000 - preWinPossibleMs - postWinPossibleMs);
+
+      const B_span = clipIntervals(B_, spanStart, spanEnd);
+      const I_span = subtractIntervals(clipIntervals(I_raw, spanStart, spanEnd), B_span);
+      const spanCeilingMs = Math.max(0, (spanEnd - spanStart) - totalMs(B_span) - totalMs(I_span));
+      const laptopBackedWorked = Math.max(0, toMinutes(Math.min(inWindowVerifiedMs, spanCeilingMs)) + adjustment);
+      if (laptopBackedWorked > workedMinutes) {
+        bridgedLaptopMinutes = laptopBackedWorked - workedMinutes;
+        workedMinutes = laptopBackedWorked;
+        presentMinutes = Math.max(presentMinutes, workedMinutes + toMinutes(breakInPresenceMs) + idleMinutes - adjustment);
+      }
+    }
+  }
+
+  if (onLeave) { workedMinutes = 0; breakMinutes = 0; presentMinutes = 0; idleMinutes = 0; bridgedLaptopMinutes = 0; }
 
   // DISPLAY ONLY (rings, widgets, "remaining"). Never feeds a deficit, ledger row or payroll figure:
   // the break allowance counted here is not an offset against lateness.
@@ -478,7 +523,7 @@ function buildDayView({
   const lastSeenAt = clockOutAt || presence.lastActiveAt || null;
   const show = (ms) => (ms ? T.displayTime(ms) : null);
 
-  return {
+  const view = {
     employeeId, dateKey,
     asOf: nowMs,
     counting,
@@ -486,11 +531,14 @@ function buildDayView({
     checkInSetByHr: Boolean(manualIn),
     lastSeenAt, lastSeen: show(lastSeenAt),
     checkedOut: Boolean(clockOutAt), checkedOutAt: clockOutAt, checkedOutTime: show(clockOutAt),
-    // The employee ended the shift themselves and it is still their shift:
-    // the laptop offers "Resume shift" (attendance.resumeDay).
+    // The employee ended the shift themselves (or an offline post-shift close
+    // can still be resumed on a flexible/overtime day): the laptop offers "Resume shift".
     canResume: Boolean(
-      clockOutAt && isToday && shift && manualOut && ['DESKTOP_AGENT', 'MOBILE_APP'].includes(manualOut.source)
-      && nowMs < s.scheduledEndAt + 60 * 60 * 1000,
+      clockOutAt && isToday && shift && manualOut
+      && (
+        (['DESKTOP_AGENT', 'MOBILE_APP'].includes(manualOut.source) && nowMs < ((flexibleHours || s.overtimeCounted) ? dayEnd : s.scheduledEndAt + 60 * 60 * 1000))
+        || ((flexibleHours || s.overtimeCounted) && manualOut.source === 'SYSTEM' && manualOut.created_by === 'system:offline-shift-end' && nowMs < dayEnd)
+      ),
     ),
     shiftStartAt: shift ? s.scheduledStartAt : null,
     shiftEndAt: shift ? s.scheduledEndAt : null,
@@ -516,6 +564,8 @@ function buildDayView({
     // Minutes of prayer ranges (Friday hour, daily namaz windows) counted as worked with no presence recorded.
     prayerMinutes: toMinutes(totalMs(prayerFill)),
   };
+  Object.defineProperty(view, '_bridgedMinutes', { value: bridgedLaptopMinutes, enumerable: false });
+  return view;
 }
 
 /**
@@ -563,7 +613,11 @@ async function deriveDay(employeeId, dateKey = T.dateKey(), nowMs = T.now()) {
   const manual = await selectManualEvents.all(employeeId, dateKey);
   presence = hrRecordedPresence(presence, manual);
   const idleSpans = await selectIdleSpans.all(employeeId, dateKey);
-  const laptopActive = (await selectLaptopActive.get(employeeId, dateKey))?.s || 0;
+  const laptopRow = (await selectLaptopActive.get(employeeId, dateKey)) || {};
+  const laptopActive = Number(laptopRow.s || 0);
+  const laptopVerifiedActive = Number(laptopRow.verified_s || 0);
+  const laptopFirstVerifiedAt = laptopRow.first_verified_at != null ? Number(laptopRow.first_verified_at) : null;
+  const laptopLastVerifiedAt = laptopRow.last_verified_at != null ? Number(laptopRow.last_verified_at) : null;
 
   const dayStart = T.startOfDay(dateKey);
   const dayEnd = T.endOfDay(dateKey);
@@ -609,7 +663,12 @@ async function deriveDay(employeeId, dateKey = T.dateKey(), nowMs = T.now()) {
   const day = buildDayView({
     employeeId, dateKey, s, presence, breaks, manualIn, manualOut,
     onLeave: Boolean(leave && leave.fullDay),
-    idleSpans, laptopActiveSeconds: laptopActive, nowMs,
+    idleSpans,
+    laptopActiveSeconds: laptopActive,
+    laptopVerifiedActiveSeconds: laptopVerifiedActive,
+    laptopFirstVerifiedAt,
+    laptopLastVerifiedAt,
+    nowMs,
   });
 
   // Presence inside the shift window, before break and idle are taken off.
@@ -726,10 +785,25 @@ async function deriveDay(employeeId, dateKey = T.dateKey(), nowMs = T.now()) {
   // --- early departure ------------------------------------------------------
   // Only meaningful once the scheduled end has passed; someone still at their
   // desk at 3pm has not left early.
+  //
+  // Guard against connectivity / heartbeat cadence false positives:
+  // - If the employee did NOT explicitly clock out early (i.e. no human CLOCK_OUT,
+  //   or only a post-shift SYSTEM auto-clock-out), include verified workstation
+  //   activity (`laptopLastVerifiedAt`) when determining the true last active time.
+  // - Desktop heartbeats fire every ~60-75s and mobile background pings every ~2m,
+  //   so a final sighting within 2 minutes of `scheduledEndAt` (without an explicit
+  //   human early clock-out) is normal polling cadence, not an early departure.
+  const isExplicitHumanClockOut = Boolean(manualOut && manualOut.source !== 'SYSTEM');
+  const effectiveLastSeenForDeparture = isExplicitHumanClockOut
+    ? Number(lastSeen || 0)
+    : Math.max(Number(lastSeen || 0), Number(presence.lastActiveAt || 0), Number(laptopLastVerifiedAt || 0));
   let earlyDepartureMinutes = 0;
   if (!isToday || nowMs >= s.scheduledEndAt) {
-    if (lastSeen && lastSeen < s.scheduledEndAt) {
-      earlyDepartureMinutes = Math.max(0, Math.round((s.scheduledEndAt - lastSeen) / MIN));
+    if (effectiveLastSeenForDeparture > 0 && effectiveLastSeenForDeparture < s.scheduledEndAt) {
+      const departureGapMs = s.scheduledEndAt - effectiveLastSeenForDeparture;
+      if (isExplicitHumanClockOut || departureGapMs > 2 * MIN) {
+        earlyDepartureMinutes = Math.max(0, Math.round(departureGapMs / MIN));
+      }
     }
   }
 
@@ -757,6 +831,9 @@ async function deriveDay(employeeId, dateKey = T.dateKey(), nowMs = T.now()) {
     // Stepping out inside a prayer range isn't missing time: the Friday hour,
     // and a daily namaz window when the gap began at most 10 minutes before it.
     if (!coveredByBreak) unauthorisedMissingMinutes += Math.max(0, gapMinutes - Math.round(prayerGapExemptMs(dateKey, gapStart, from, to) / MIN));
+  }
+  if (unauthorisedMissingMinutes > 0 && (day._bridgedMinutes || 0) > 0) {
+    unauthorisedMissingMinutes = Math.max(0, unauthorisedMissingMinutes - (day._bridgedMinutes || 0));
   }
 
   // --- late arrival & break offset policy ----------------------------------
@@ -1072,6 +1149,14 @@ const selectOpeningThrough = db.prepare(`
   WHERE employee_id = ? AND entry_type = 'HR_OPENING_BALANCE'
 `);
 
+let ledgerIdSeq = 0;
+function makeLedgerId(nowMs = T.now()) {
+  ledgerIdSeq = (ledgerIdSeq + 1) & 0xfffff;
+  const tsPart = Math.max(0, Math.floor(Number(nowMs) || 0)).toString(36).padStart(9, '0');
+  const seqPart = ledgerIdSeq.toString(36).padStart(4, '0');
+  return `def_${tsPart}_${seqPart}_${crypto.randomBytes(4).toString('hex')}`;
+}
+
 async function postDeficit(employeeId, dateKey, minutes, nowMs = T.now(), { createdBy = 'system' } = {}) {
   const lockedThrough = (await selectOpeningThrough.get(employeeId))?.d;
   if (lockedThrough && dateKey <= lockedThrough) return null;
@@ -1096,7 +1181,7 @@ async function postDeficit(employeeId, dateKey, minutes, nowMs = T.now(), { crea
   const dayEquivalent = current.dayEquivalentMinutes;
 
   const entry = {
-    id: 'def_' + crypto.randomBytes(8).toString('hex'),
+    id: makeLedgerId(nowMs),
     employee_id: employeeId,
     date_key: dateKey,
     entry_type: existing ? 'CORRECTION' : 'DAILY_DEFICIT',
@@ -1129,7 +1214,7 @@ async function adjustBalance({ employeeId, dateKey, minutes, reason, actor }) {
   const balanceAfter = Math.max(0, current.balanceMinutes + minutes);
 
   const entry = {
-    id: 'def_' + crypto.randomBytes(8).toString('hex'),
+    id: makeLedgerId(nowMs),
     employee_id: employeeId,
     date_key: dateKey || T.dateKey(nowMs),
     entry_type: 'HR_ADJUSTMENT',

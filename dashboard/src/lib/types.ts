@@ -1320,7 +1320,27 @@ export interface AppUsageItem {
   activeSeconds: number;
   activeMinutes: number;
   workstationActiveSeconds?: number;
+  netRxBytes?: number;
+  netTxBytes?: number;
   lastUsedAt: string;
+}
+
+export interface DomainUsageItem {
+  id: string;
+  employeeId: string;
+  employeeName: string;
+  deviceModel: string;
+  platform: string;
+  domain: string;
+  browser: string;
+  source: 'EXTENSION' | 'ETW_NET' | 'TITLE' | string;
+  activeSeconds: number;
+  activeMinutes: number;
+  bytesRx: number;
+  bytesTx: number;
+  connectionsCount: number;
+  workstationActiveSeconds?: number;
+  lastVisitedAt: string;
 }
 
 /**
@@ -1443,6 +1463,16 @@ export interface EmployeeAppBacklog {
     activeMinutes: number;
     percentage: number;
   }>;
+  topDomains?: Array<{
+    domain: string;
+    browser: string;
+    source: string;
+    activeSeconds: number;
+    activeMinutes: number;
+    bytesRx: number;
+    bytesTx: number;
+    percentage: number;
+  }>;
   dailyBreakdown: Array<{
     date: string;
     totalSeconds: number;
@@ -1452,6 +1482,16 @@ export interface EmployeeAppBacklog {
       activeSeconds: number;
       activeMinutes: number;
       lastUsedAt: string;
+    }>;
+    domains?: Array<{
+      domain: string;
+      browser: string;
+      source: string;
+      activeSeconds: number;
+      activeMinutes: number;
+      bytesRx: number;
+      bytesTx: number;
+      lastVisitedAt: string;
     }>;
   }>;
 }
@@ -1646,6 +1686,30 @@ export interface ManualBreakInput {
   endTime?: string;
   reason: string;
   permittedMinutes?: number;
+  action?: 'SET' | 'ADD' | 'CLEAR';
+  creditReducedAsWorked?: boolean;
+}
+
+export interface DayBreaksInfo {
+  status: string;
+  employeeId: string;
+  employeeName: string;
+  dateKey: string;
+  permittedMinutes: number;
+  totalActualMinutes: number;
+  totalExcessMinutes: number;
+  hasOpenBreak: boolean;
+  breaks: Array<{
+    id: string;
+    startedAt: number;
+    endedAt: number | null;
+    start: string;
+    end: string | null;
+    open: boolean;
+    actualMinutes: number;
+    permittedMinutes: number;
+    excessMinutes: number;
+  }>;
 }
 
 

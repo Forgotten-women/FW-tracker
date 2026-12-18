@@ -313,7 +313,7 @@ async function daysInRange(employeeId, from, to, nowMs = T.now()) {
 }
 
 const selectBreaks = db.prepare(`
-  SELECT started_at, ended_at, permitted_minutes, actual_minutes, excess_minutes
+  SELECT id, started_at, ended_at, permitted_minutes, actual_minutes, excess_minutes
   FROM break_records WHERE employee_id = ? AND date_key = ? ORDER BY started_at ASC
 `);
 const selectSessionsJson = db.prepare(
@@ -375,6 +375,7 @@ async function dayDetail(employeeId, dateKey, { nowMs = T.now(), forHr = false }
     ...day,
     sessions,
     breaks: breaks.map(b => ({
+      id: b.id,
       startedAt: Number(b.started_at),
       endedAt: b.ended_at ? Number(b.ended_at) : null,
       start: clock(b.started_at),

@@ -20,7 +20,7 @@ static TRACKER: Mutex<ProcessAnomalyTracker> = Mutex::new(ProcessAnomalyTracker 
 });
 
 #[cfg(target_os = "windows")]
-pub fn get_foreground_window_info() -> Option<(String, String)> {
+pub fn get_foreground_window_details() -> Option<(u32, String, String)> {
     use std::mem;
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::ProcessStatus::GetProcessImageFileNameW;
@@ -63,7 +63,7 @@ pub fn get_foreground_window_info() -> Option<(String, String)> {
                 .next()
                 .unwrap_or(&full_path)
                 .to_lowercase();
-            Some((filename, title))
+            Some((pid, filename, title))
         } else {
             None
         }
@@ -71,7 +71,7 @@ pub fn get_foreground_window_info() -> Option<(String, String)> {
 }
 
 #[cfg(target_os = "macos")]
-pub fn get_foreground_window_info() -> Option<(String, String)> {
+pub fn get_foreground_window_details() -> Option<(u32, String, String)> {
     // If the screen is locked, the WindowServer / GUI session is detached.
     // Querying System Events while locked can hang indefinitely.
     if crate::tracker::session::poll_is_locked() {
@@ -81,6 +81,7 @@ pub fn get_foreground_window_info() -> Option<(String, String)> {
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
+    // Also queries active tab URL on macOS Chrome / Brave / Safari when available
     let apple_script = r#"tell application "System Events"
         set frontApp to first application process whose frontmost is true
         set appName to name of frontApp
@@ -88,8 +89,29 @@ pub fn get_foreground_window_info() -> Option<(String, String)> {
         try
             tell frontApp to set winTitle to name of front window
         end try
-        return appName & ":::" & winTitle
-    end tell"#;
+    end tell
+    set activeUrl to ""
+    if appName is "Google Chrome" then
+        try
+            tell application "Google Chrome" to set activeUrl to URL of active tab of front window
+        end try
+    else if appName is "Safari" then
+        try
+            tell application "Safari" to set activeUrl to URL of front document
+        end try
+    else if appName is "Brave Browser" then
+        try
+            tell application "Brave Browser" to set activeUrl to URL of active tab of front window
+        end try
+    else if appName is "Microsoft Edge" then
+        try
+            tell application "Microsoft Edge" to set activeUrl to URL of active tab of front window
+        end try
+    end if
+    if activeUrl is not "" then
+        return appName & ":::" & winTitle & " [URL:" & activeUrl & "]"
+    end if
+    return appName & ":::" & winTitle"#;
 
     let mut child = Command::new("osascript")
         .args(["-e", apple_script])
@@ -107,9 +129,9 @@ pub fn get_foreground_window_info() -> Option<(String, String)> {
                 let output = child.wait_with_output().ok()?;
                 let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
                 if let Some((app, title)) = text.split_once(":::") {
-                    return Some((app.trim().to_lowercase(), title.trim().to_string()));
+                    return Some((0, app.trim().to_lowercase(), title.trim().to_string()));
                 } else if !text.is_empty() {
-                    return Some((text.to_lowercase(), String::new()));
+                    return Some((0, text.to_lowercase(), String::new()));
                 }
                 return None;
             }
@@ -130,12 +152,69 @@ pub fn get_foreground_window_info() -> Option<(String, String)> {
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-pub fn get_foreground_window_info() -> Option<(String, String)> {
+pub fn get_foreground_window_details() -> Option<(u32, String, String)> {
     None
+}
+
+pub fn get_foreground_window_info() -> Option<(String, String)> {
+    get_foreground_window_details().map(|(_, proc_name, title)| (proc_name, title))
 }
 
 pub fn get_foreground_process_name() -> Option<String> {
     get_foreground_window_info().map(|(proc, _)| proc)
+}
+
+pub fn extract_domain_from_browser_title(title: &str) -> Option<String> {
+    let t = title.trim();
+    if t.is_empty() {
+        return None;
+    }
+
+    if let Some(idx) = t.find("[URL:") {
+        if let Some(end_idx) = t[idx..].find(']') {
+            let raw_url = &t[idx + 5..idx + end_idx];
+            if let Some(domain) = extract_domain_from_url(raw_url) {
+                return Some(domain);
+            }
+        }
+    }
+
+    let lower = t.to_lowercase();
+    if lower.contains("youtube") { return Some("youtube.com".to_string()); }
+    if lower.contains("figma") { return Some("figma.com".to_string()); }
+    if lower.contains("github") { return Some("github.com".to_string()); }
+    if lower.contains("gitlab") { return Some("gitlab.com".to_string()); }
+    if lower.contains("jira") || lower.contains("atlassian") { return Some("atlassian.net".to_string()); }
+    if lower.contains("chatgpt") || lower.contains("openai") { return Some("chatgpt.com".to_string()); }
+    if lower.contains("claude") { return Some("claude.ai".to_string()); }
+    if lower.contains("google meet") || lower.contains("meet.google") { return Some("meet.google.com".to_string()); }
+    if lower.contains("google docs") { return Some("docs.google.com".to_string()); }
+    if lower.contains("google sheets") { return Some("sheets.google.com".to_string()); }
+    if lower.contains("google slides") { return Some("slides.google.com".to_string()); }
+    if lower.contains("google drive") { return Some("drive.google.com".to_string()); }
+    if lower.contains("gmail") || lower.contains("mail.google") { return Some("mail.google.com".to_string()); }
+    if lower.contains("notion") { return Some("notion.so".to_string()); }
+    if lower.contains("canva") { return Some("canva.com".to_string()); }
+    if lower.contains("stack overflow") { return Some("stackoverflow.com".to_string()); }
+    if lower.contains("linkedin") { return Some("linkedin.com".to_string()); }
+    if lower.contains("whatsapp") { return Some("web.whatsapp.com".to_string()); }
+    if lower.contains("netflix") { return Some("netflix.com".to_string()); }
+    if lower.contains("reddit") { return Some("reddit.com".to_string()); }
+    if lower.contains("twitter") || lower.contains("x.com") { return Some("x.com".to_string()); }
+    if lower.contains("facebook") { return Some("facebook.com".to_string()); }
+    if lower.contains("instagram") { return Some("instagram.com".to_string()); }
+
+    // Check if any dash-separated segment in the title is itself an explicit domain (e.g. "fwtracker.tech")
+    for part in t.split(" - ") {
+        let candidate = part.trim();
+        if !candidate.contains(' ') && candidate.contains('.') {
+            if let Some(dom) = extract_domain_from_url(candidate) {
+                return Some(dom);
+            }
+        }
+    }
+
+    None
 }
 
 fn extract_domain_from_url(raw: &str) -> Option<String> {
@@ -161,53 +240,48 @@ pub fn parse_active_application(proc_name: &str, title: &str) -> String {
     let p_clean = p.trim_end_matches(".exe");
     let t = title.trim();
 
-    let is_browser = ["chrome", "msedge", "edge", "firefox", "brave", "opera", "safari"].iter().any(|&b| p_clean == b);
+    let is_browser = [
+        "chrome",
+        "google chrome",
+        "msedge",
+        "microsoft edge",
+        "edge",
+        "firefox",
+        "brave",
+        "brave browser",
+        "opera",
+        "vivaldi",
+        "safari",
+    ]
+    .iter()
+    .any(|&b| p_clean == b);
     if is_browser {
-        let b = if p_clean == "chrome" {
+        let b = if p_clean == "chrome" || p_clean == "google chrome" {
             "Chrome"
         } else if p_clean.contains("edge") {
             "Edge"
         } else if p_clean == "firefox" {
             "Firefox"
+        } else if p_clean.contains("brave") {
+            "Brave"
+        } else if p_clean == "safari" {
+            "Safari"
         } else {
             "Browser"
         };
 
-        // Check if title has URL embedded from macOS AppleScript or Windows inspector
-        if let Some(idx) = t.find("[URL:") {
-            if let Some(end_idx) = t[idx..].find(']') {
-                let raw_url = &t[idx + 5..idx + end_idx];
-                if let Some(domain) = extract_domain_from_url(raw_url) {
-                    return format!("{} ({})", domain, b);
-                }
-            }
+        // Tier 1: Check live Chromium extension domain first if fresh
+        if let Some((domain, ext_browser)) =
+            crate::tracker::browser_bridge::get_fresh_extension_domain(proc_name)
+        {
+            return format!("{} ({})", domain, ext_browser);
+        }
+
+        if let Some(domain) = extract_domain_from_browser_title(t) {
+            return format!("{} ({})", domain, b);
         }
 
         if !t.is_empty() {
-            let lower = t.to_lowercase();
-            if lower.contains("youtube") { return format!("youtube.com ({})", b); }
-            if lower.contains("figma") { return format!("figma.com ({})", b); }
-            if lower.contains("github") { return format!("github.com ({})", b); }
-            if lower.contains("gitlab") { return format!("gitlab.com ({})", b); }
-            if lower.contains("jira") || lower.contains("atlassian") { return format!("atlassian.net ({})", b); }
-            if lower.contains("chatgpt") || lower.contains("openai") { return format!("chatgpt.com ({})", b); }
-            if lower.contains("claude") { return format!("claude.ai ({})", b); }
-            if lower.contains("google meet") || lower.contains("meet.google") { return format!("meet.google.com ({})", b); }
-            if lower.contains("google docs") { return format!("docs.google.com ({})", b); }
-            if lower.contains("google sheets") { return format!("sheets.google.com ({})", b); }
-            if lower.contains("google slides") { return format!("slides.google.com ({})", b); }
-            if lower.contains("google drive") { return format!("drive.google.com ({})", b); }
-            if lower.contains("notion") { return format!("notion.so ({})", b); }
-            if lower.contains("canva") { return format!("canva.com ({})", b); }
-            if lower.contains("stack overflow") { return format!("stackoverflow.com ({})", b); }
-            if lower.contains("linkedin") { return format!("linkedin.com ({})", b); }
-            if lower.contains("whatsapp") { return format!("web.whatsapp.com ({})", b); }
-            if lower.contains("netflix") { return format!("netflix.com ({})", b); }
-            if lower.contains("reddit") { return format!("reddit.com ({})", b); }
-            if lower.contains("twitter") || lower.contains("x.com") { return format!("x.com ({})", b); }
-            if lower.contains("facebook") { return format!("facebook.com ({})", b); }
-            if lower.contains("instagram") { return format!("instagram.com ({})", b); }
-
             let parts: Vec<&str> = t.split(" - ").collect();
             if parts.len() >= 2 {
                 let site = parts[parts.len() - 2].trim();
@@ -216,7 +290,6 @@ pub fn parse_active_application(proc_name: &str, title: &str) -> String {
                     return format!("{} ({})", clean, b);
                 }
             }
-            return format!("Web Browsing ({})", b);
         }
         return format!("Web Browsing ({})", b);
     }

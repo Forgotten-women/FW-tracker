@@ -1771,3 +1771,45 @@ ALTER TABLE employees ADD COLUMN IF NOT EXISTS final_employment_date TEXT;
 ALTER TABLE employees ADD COLUMN IF NOT EXISTS former_pending BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE employees ADD COLUMN IF NOT EXISTS former_since BIGINT;
 ALTER TABLE employees ADD COLUMN IF NOT EXISTS former_by TEXT;
+
+-- 042 & 043: flexible hours & extended bank fields
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS flexible_hours INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS flexible_target_minutes INTEGER;
+ALTER TABLE employee_bank_details ADD COLUMN IF NOT EXISTS payment_tag TEXT;
+ALTER TABLE employee_bank_details ADD COLUMN IF NOT EXISTS swift_bic TEXT;
+ALTER TABLE employee_bank_details ADD COLUMN IF NOT EXISTS account_type TEXT;
+ALTER TABLE employee_bank_details ADD COLUMN IF NOT EXISTS account_currency TEXT;
+ALTER TABLE employee_bank_details ADD COLUMN IF NOT EXISTS transfer_method TEXT;
+ALTER TABLE employee_bank_details ADD COLUMN IF NOT EXISTS transfer_notes TEXT;
+ALTER TABLE employee_bank_details ADD COLUMN IF NOT EXISTS bank_address TEXT;
+ALTER TABLE employee_bank_details ADD COLUMN IF NOT EXISTS recipient_address TEXT;
+
+-- 044: domain-level website & network telemetry + durable notification deduplication
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS dedupe_key TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_notifications_dedupe_key
+  ON notifications (dedupe_key) WHERE dedupe_key IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS workstation_domain_usage (
+  id TEXT PRIMARY KEY,
+  employee_id TEXT NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  session_date TEXT NOT NULL,
+  domain TEXT NOT NULL,
+  app_name TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'EXTENSION',
+  active_seconds BIGINT NOT NULL DEFAULT 0,
+  bytes_rx BIGINT NOT NULL DEFAULT 0,
+  bytes_tx BIGINT NOT NULL DEFAULT 0,
+  connections_count BIGINT NOT NULL DEFAULT 0,
+  last_visited_at BIGINT NOT NULL,
+  UNIQUE (device_id, session_date, domain, app_name)
+);
+
+CREATE INDEX IF NOT EXISTS idx_domain_usage_emp_date
+  ON workstation_domain_usage (employee_id, session_date);
+
+CREATE INDEX IF NOT EXISTS idx_domain_usage_date
+  ON workstation_domain_usage (session_date);
+
+ALTER TABLE workstation_sessions ADD COLUMN IF NOT EXISTS net_rx_bytes BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE workstation_sessions ADD COLUMN IF NOT EXISTS net_tx_bytes BIGINT NOT NULL DEFAULT 0;

@@ -69,6 +69,7 @@ async function getEmailConfig() {
       notifCorrections: map['email_notif_corrections'] !== '0',
       notifDocuments: map['email_notif_documents'] !== '0',
       notifAbsences: map['email_notif_absences'] !== '0',
+      notifAttendanceReminders: map['email_notif_attendance_reminders'] !== '0',
     };
   } catch (err) {
     console.warn('[mailer] Error loading email config from DB, using fallback:', err.message);
@@ -97,6 +98,7 @@ async function getEmailConfig() {
       notifCorrections: true,
       notifDocuments: true,
       notifAbsences: true,
+      notifAttendanceReminders: true,
     };
   }
 }
@@ -540,6 +542,8 @@ async function sendNotificationEmail({ employeeId, category, title, body, severi
     return { sent: false, reason: 'documents_email_disabled' };
   } else if (category === 'ABSENCE' && !cfg.notifAbsences) {
     return { sent: false, reason: 'absences_email_disabled' };
+  } else if (category === 'ATTENDANCE' && !cfg.notifAttendanceReminders) {
+    return { sent: false, reason: 'attendance_reminders_email_disabled' };
   }
 
   // Look up employee work and personal emails
@@ -554,7 +558,15 @@ async function sendNotificationEmail({ employeeId, category, title, body, severi
     return { sent: false, reason: 'employee_not_found' };
   }
 
-  const recipients = normalizeRecipients([emp.work_email, emp.personal_email]);
+  // For daily operational attendance reminders (check-in / clock-out), prefer
+  // work_email when valid so employees with forwarding rules don't receive two
+  // copies in the same inbox every day; fall back to personal_email when work_email
+  // is absent. Formal HR categories (WARNING, LEAVE, DOCUMENT, ABSENCE, CORRECTION)
+  // continue delivering to both work and personal addresses.
+  const workRecipients = normalizeRecipients([emp.work_email]);
+  const recipients = (category === 'ATTENDANCE' && workRecipients.length > 0)
+    ? workRecipients
+    : normalizeRecipients([emp.work_email, emp.personal_email]);
   if (recipients.length === 0) {
     return { sent: false, reason: 'no_valid_email_on_file' };
   }

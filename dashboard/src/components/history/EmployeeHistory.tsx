@@ -56,6 +56,7 @@ interface EmployeeHistoryProps {
   view: HistoryView | null;
   onViewChange: (view: HistoryView) => void;
   onViewScreenshots: (dateKey: string) => void;
+  onEditBreak?: (dateKey: string, reloadHistory: () => void) => void;
 }
 
 function Tile({ label, value, tone = 'text-white', hint }: { label: string; value: ReactNode; tone?: string; hint?: string }) {
@@ -86,6 +87,7 @@ export function EmployeeHistory({
   view,
   onViewChange,
   onViewScreenshots,
+  onEditBreak,
 }: EmployeeHistoryProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const todayMonth = monthOf(today);
@@ -436,6 +438,15 @@ export function EmployeeHistory({
             monthRes.reload();
             dayRes.reload();
           }}
+          onEditBreak={
+            onEditBreak
+              ? (dk) =>
+                  onEditBreak(dk, () => {
+                    monthRes.reload();
+                    dayRes.reload();
+                  })
+              : undefined
+          }
         />
       )}
     </div>

@@ -828,12 +828,36 @@ router.get('/app-usage', async (req, res) => {
     ORDER BY au.active_seconds DESC
   `).all(dateKey);
 
-  const wsRows = await db.prepare(`
-    SELECT employee_id, active_seconds
-    FROM workstation_sessions
-    WHERE session_date = ?
-  `).all(dateKey);
+  let wsRows = [];
+  try {
+    wsRows = await db.prepare(`
+      SELECT employee_id, active_seconds, COALESCE(net_rx_bytes, 0) AS net_rx_bytes, COALESCE(net_tx_bytes, 0) AS net_tx_bytes
+      FROM workstation_sessions
+      WHERE session_date = ?
+    `).all(dateKey);
+  } catch {
+    wsRows = await db.prepare(`
+      SELECT employee_id, active_seconds, 0 AS net_rx_bytes, 0 AS net_tx_bytes
+      FROM workstation_sessions
+      WHERE session_date = ?
+    `).all(dateKey);
+  }
   const wsByEmp = new Map(wsRows.map(w => [w.employee_id, w.active_seconds]));
+  const netByEmp = new Map(wsRows.map(w => [w.employee_id, { rxBytes: Number(w.net_rx_bytes) || 0, txBytes: Number(w.net_tx_bytes) || 0 }]));
+
+  let domainRows = [];
+  try {
+    domainRows = await db.prepare(`
+      SELECT du.*, e.name AS employee_name, d.model, d.platform
+      FROM workstation_domain_usage du
+      JOIN employees e ON e.id = du.employee_id
+      JOIN devices d ON d.id = du.device_id
+      WHERE du.session_date = ?
+      ORDER BY du.active_seconds DESC
+    `).all(dateKey);
+  } catch {
+    domainRows = [];
+  }
 
   res.json({
     status: 'SUCCESS',
@@ -849,7 +873,26 @@ router.get('/app-usage', async (req, res) => {
       activeSeconds: r.active_seconds,
       activeMinutes: Math.round(r.active_seconds / 60),
       workstationActiveSeconds: wsByEmp.get(r.employee_id) || 0,
+      netRxBytes: netByEmp.get(r.employee_id)?.rxBytes || 0,
+      netTxBytes: netByEmp.get(r.employee_id)?.txBytes || 0,
       lastUsedAt: T.displayTime(r.last_used_at),
+    })),
+    domainUsage: domainRows.map(r => ({
+      id: r.id,
+      employeeId: r.employee_id,
+      employeeName: r.employee_name,
+      deviceModel: r.model,
+      platform: r.platform,
+      domain: r.domain,
+      browser: r.app_name,
+      source: r.source,
+      activeSeconds: Number(r.active_seconds) || 0,
+      activeMinutes: Math.round((Number(r.active_seconds) || 0) / 60),
+      bytesRx: Number(r.bytes_rx) || 0,
+      bytesTx: Number(r.bytes_tx) || 0,
+      connectionsCount: Number(r.connections_count) || 0,
+      workstationActiveSeconds: wsByEmp.get(r.employee_id) || 0,
+      lastVisitedAt: T.displayTime(r.last_visited_at),
     })),
   });
 });
@@ -882,6 +925,31 @@ router.get('/employees/:id/app-backlog', async (req, res) => {
 
   const rows = await db.prepare(query).all(...params);
 
+  let domainRows = [];
+  try {
+    let domQuery = `
+      SELECT du.session_date, du.domain, du.app_name, MAX(du.source) AS source,
+             SUM(du.active_seconds) AS active_seconds,
+             SUM(du.bytes_rx) AS bytes_rx, SUM(du.bytes_tx) AS bytes_tx,
+             MAX(du.last_visited_at) AS last_visited_at
+      FROM workstation_domain_usage du
+      WHERE du.employee_id = ?
+    `;
+    const domParams = [employeeId];
+    if (startDate) {
+      domQuery += ' AND du.session_date >= ? ';
+      domParams.push(startDate);
+    }
+    if (endDate) {
+      domQuery += ' AND du.session_date <= ? ';
+      domParams.push(endDate);
+    }
+    domQuery += ' GROUP BY du.session_date, du.domain, du.app_name ORDER BY du.session_date DESC, active_seconds DESC';
+    domainRows = await db.prepare(domQuery).all(...domParams);
+  } catch {
+    domainRows = [];
+  }
+
   // Aggregate totals
   let totalActiveSeconds = 0;
   const appTotals = new Map();
@@ -898,6 +966,7 @@ router.get('/employees/:id/app-backlog', async (req, res) => {
         totalSeconds: 0,
         totalMinutes: 0,
         apps: [],
+        domains: [],
       });
     }
     const day = dailyMap.get(r.session_date);
@@ -911,12 +980,58 @@ router.get('/employees/:id/app-backlog', async (req, res) => {
     });
   }
 
+  let totalDomainSeconds = 0;
+  const domainTotals = new Map();
+  for (const d of domainRows) {
+    const s = Number(d.active_seconds) || 0;
+    totalDomainSeconds += s;
+    const prev = domainTotals.get(d.domain) || { seconds: 0, bytesRx: 0, bytesTx: 0, browser: d.app_name, source: d.source };
+    prev.seconds += s;
+    prev.bytesRx += Number(d.bytes_rx) || 0;
+    prev.bytesTx += Number(d.bytes_tx) || 0;
+    if (d.source === 'EXTENSION') prev.source = 'EXTENSION';
+    domainTotals.set(d.domain, prev);
+
+    if (!dailyMap.has(d.session_date)) {
+      dailyMap.set(d.session_date, {
+        date: d.session_date,
+        totalSeconds: 0,
+        totalMinutes: 0,
+        apps: [],
+        domains: [],
+      });
+    }
+    dailyMap.get(d.session_date).domains.push({
+      domain: d.domain,
+      browser: d.app_name,
+      source: d.source,
+      activeSeconds: s,
+      activeMinutes: Math.round(s / 60),
+      bytesRx: Number(d.bytes_rx) || 0,
+      bytesTx: Number(d.bytes_tx) || 0,
+      lastVisitedAt: T.displayTime(d.last_visited_at),
+    });
+  }
+
   const topApps = Array.from(appTotals.entries())
     .map(([appName, secs]) => ({
       appName,
       activeSeconds: secs,
       activeMinutes: Math.round(secs / 60),
       percentage: totalActiveSeconds > 0 ? Math.round((secs / totalActiveSeconds) * 100) : 0,
+    }))
+    .sort((a, b) => b.activeSeconds - a.activeSeconds);
+
+  const topDomains = Array.from(domainTotals.entries())
+    .map(([domain, info]) => ({
+      domain,
+      browser: info.browser,
+      source: info.source,
+      activeSeconds: info.seconds,
+      activeMinutes: Math.round(info.seconds / 60),
+      bytesRx: info.bytesRx,
+      bytesTx: info.bytesTx,
+      percentage: totalDomainSeconds > 0 ? Math.round((info.seconds / totalDomainSeconds) * 100) : 0,
     }))
     .sort((a, b) => b.activeSeconds - a.activeSeconds);
 
@@ -927,6 +1042,7 @@ router.get('/employees/:id/app-backlog', async (req, res) => {
     totalActiveSeconds,
     totalActiveMinutes: Math.round(totalActiveSeconds / 60),
     topApps,
+    topDomains,
     dailyBreakdown: Array.from(dailyMap.values()),
   });
 });

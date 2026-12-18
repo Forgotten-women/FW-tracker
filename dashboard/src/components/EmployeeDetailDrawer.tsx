@@ -192,6 +192,9 @@ export function EmployeeDetailDrawer({ employee, onClose, onOpenPairing, onRefre
   const [loadingTelemetry, setLoadingTelemetry] = useState(false);
   const [generatingPairing, setGeneratingPairing] = useState(false);
   const [isManualTimeModalOpen, setIsManualTimeModalOpen] = useState(false);
+  const [manualModalMode, setManualModalMode] = useState<'TIME' | 'BREAK' | 'PERIOD_CREDIT' | 'DEFICIT_FIX'>('TIME');
+  const [manualModalDate, setManualModalDate] = useState<string | undefined>(undefined);
+  const [manualModalCallback, setManualModalCallback] = useState<(() => void) | null>(null);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   // HR "Resume shift": reopen today's day after any clock-out.
   const [resumeOpen, setResumeOpen] = useState(false);
@@ -930,9 +933,18 @@ export function EmployeeDetailDrawer({ employee, onClose, onOpenPairing, onRefre
                 </span>
               </div>
 
-              <div className="glass-panel rounded-xl p-3 text-center">
+              <div
+                onClick={() => {
+                  setManualModalMode('BREAK');
+                  setManualModalDate(employee.date);
+                  setManualModalCallback(null);
+                  setIsManualTimeModalOpen(true);
+                }}
+                title="Click to edit, reduce, or clear break time"
+                className="glass-panel rounded-xl p-3 text-center cursor-pointer hover:border-amber-400/40 transition group"
+              >
                 <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
-                  Break Taken
+                  Break Taken <span className="text-amber-400 opacity-80 group-hover:underline">· Edit</span>
                 </span>
                 <span className="text-sm font-extrabold text-amber-300 tnum">
                   {`${day ? day.breakMinutes : (employee.breakMinutes ?? 0)}m`}
@@ -1375,6 +1387,12 @@ export function EmployeeDetailDrawer({ employee, onClose, onOpenPairing, onRefre
                 onViewScreenshots={(dateKey) => {
                   setSelectedShotDate(dateKey);
                   setActiveTab('screenshots');
+                }}
+                onEditBreak={(dateKey, reloadHistory) => {
+                  setManualModalMode('BREAK');
+                  setManualModalDate(dateKey);
+                  setManualModalCallback(() => reloadHistory);
+                  setIsManualTimeModalOpen(true);
                 }}
               />
             )}
@@ -2332,11 +2350,20 @@ export function EmployeeDetailDrawer({ employee, onClose, onOpenPairing, onRefre
       {/* Manual Time Entry Modal */}
       <ManualTimeModal
         isOpen={isManualTimeModalOpen}
-        onClose={() => setIsManualTimeModalOpen(false)}
+        onClose={() => {
+          setIsManualTimeModalOpen(false);
+          setManualModalMode('TIME');
+          setManualModalDate(undefined);
+          setManualModalCallback(null);
+        }}
         employees={[{ id: employee.employeeId, name: employee.employeeName }]}
         defaultEmployeeId={employee.employeeId}
-        defaultDate={employee.date}
+        defaultDate={manualModalDate || employee.date}
+        defaultMode={manualModalMode}
         onSuccess={() => {
+          if (manualModalCallback) {
+            try { manualModalCallback(); } catch {}
+          }
           if (employee?.employeeId) {
             loadTelemetry(employee.employeeId);
           }

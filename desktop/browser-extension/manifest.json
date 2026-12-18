@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "WorkSync Domain & Tab Companion",
+  "version": "1.0.0",
+  "description": "Reports active focused browser tab domains (hostnames only, never paths or query tokens) and idle state to the local WorkSync Desktop Agent.",
+  "permissions": [
+    "tabs",
+    "idle",
+    "alarms",
+    "storage"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:49152/*"
+  ],
+  "background": {
+    "service_worker": "service_worker.js"
+  },
+  "action": {
+    "default_title": "WorkSync Domain Companion",
+    "default_popup": "popup.html"
+  }
+}

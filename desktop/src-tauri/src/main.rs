@@ -10,14 +10,16 @@ mod namaz;
 mod net;
 mod single_instance;
 mod tracker {
+    pub mod browser_bridge;
     pub mod idle;
     pub mod network;
     pub mod process;
     pub mod session;
+    pub mod win_collector;
 }
 mod tray;
 
-use client::{AppConfig, HeartbeatPayload, HeartbeatResponse};
+use client::{AppConfig, DomainUsagePayload, HeartbeatPayload, HeartbeatResponse, NetworkStatsPayload};
 use db::OfflineStore;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -849,6 +851,10 @@ fn main() {
             tauri::async_runtime::spawn(live::run_stream_worker(app_handle.clone()));
             tauri::async_runtime::spawn(live::run_break_sync(app_handle.clone()));
 
+            // Browser extension loopback listener (127.0.0.1:49152) + Native Windows ETW/IP-Helper collector
+            tauri::async_runtime::spawn(tracker::browser_bridge::run_loopback_bridge());
+            tracker::win_collector::start_native_collector();
+
             // Dedicated Periodic Screenshot Task (Customizable HR Interval + Self-Healing Watchdog)
             let app_handle_shots = app_handle.clone();
             tauri::async_runtime::spawn(async move {
@@ -931,6 +937,10 @@ fn main() {
                 let mut accumulated_active = 0;
                 let mut accumulated_idle = 0;
                 let mut app_breakdown: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+                let mut domain_breakdown: std::collections::HashMap<(String, String), DomainUsagePayload> = std::collections::HashMap::new();
+                let mut accumulated_rx_bytes: u64 = 0;
+                let mut accumulated_tx_bytes: u64 = 0;
+                let mut latest_active_connections: u32 = 0;
                 let mut latest_app: Option<String> = None;
                 let mut first_run = true;
                 // Real elapsed time since the previous tick, not the loop's own
@@ -958,6 +968,7 @@ fn main() {
                             // A zero-delta status probe, never queued/retried -- applying
                             // "add 0 seconds" twice is a no-op, so no id is needed here.
                             event_id: None,
+                            observed_at: None,
                             active_seconds: 0,
                             idle_seconds: 0,
                             lock_state: "UNLOCKED".to_string(),
@@ -970,6 +981,8 @@ fn main() {
                             is_manual_break: false,
                             current_app: None,
                             app_breakdown: None,
+                            domain_breakdown: None,
+                            net_stats: None,
                         };
                         match client::send_heartbeat(&cfg, payload).await {
                             Ok(resp) => {
@@ -1077,6 +1090,12 @@ fn main() {
                             .unwrap_or(true)
                     };
 
+                    // Sample Native Windows GetIfTable2 interface counters & active socket counts
+                    let net_delta = tracker::win_collector::sample_network_traffic_delta();
+                    accumulated_rx_bytes = accumulated_rx_bytes.saturating_add(net_delta.rx_bytes);
+                    accumulated_tx_bytes = accumulated_tx_bytes.saturating_add(net_delta.tx_bytes);
+                    latest_active_connections = net_delta.active_connections;
+
                     // Track active vs idle seconds using the real elapsed time for
                     // this tick. A stall long enough to push idle_secs past the
                     // threshold (which includes a sleep/suspend gap, since
@@ -1088,8 +1107,31 @@ fn main() {
                     } else {
                         accumulated_active += elapsed_secs;
                         if app_tracking_allowed {
-                            if let Some((proc_name, title)) = tracker::process::get_foreground_window_info() {
-                                let app_name = tracker::process::parse_active_application(&proc_name, &title);
+                            if let Some((fg_pid, proc_name, title)) = tracker::process::get_foreground_window_details() {
+                                let resolved_domain = tracker::win_collector::resolve_foreground_domain(fg_pid, &proc_name, &title);
+                                let app_name = if let Some(ref dom) = resolved_domain {
+                                    let entry = domain_breakdown
+                                        .entry((dom.domain.clone(), dom.app_name.clone()))
+                                        .or_insert_with(|| DomainUsagePayload {
+                                            domain: dom.domain.clone(),
+                                            app_name: dom.app_name.clone(),
+                                            source: dom.source.clone(),
+                                            seconds: 0,
+                                            bytes_rx: 0,
+                                            bytes_tx: 0,
+                                            connections_count: dom.connections_count,
+                                        });
+                                    entry.seconds = entry.seconds.saturating_add(elapsed_secs);
+                                    entry.bytes_rx = entry.bytes_rx.saturating_add(net_delta.rx_bytes);
+                                    entry.bytes_tx = entry.bytes_tx.saturating_add(net_delta.tx_bytes);
+                                    if dom.source == "EXTENSION" {
+                                        entry.source = "EXTENSION".to_string();
+                                    }
+                                    entry.connections_count = entry.connections_count.max(dom.connections_count);
+                                    format!("{} ({})", dom.domain, dom.app_name)
+                                } else {
+                                    tracker::process::parse_active_application(&proc_name, &title)
+                                };
                                 latest_app = Some(app_name.clone());
                                 *app_breakdown.entry(app_name).or_insert(0) += elapsed_secs;
                             } else {
@@ -1098,6 +1140,7 @@ fn main() {
                         } else {
                             latest_app = Some("Active Workstation".to_string());
                             app_breakdown.clear();
+                            domain_breakdown.clear();
                         }
                     }
 
@@ -1149,8 +1192,19 @@ fn main() {
                         // id must survive a queue-then-replay round trip unchanged (see
                         // HeartbeatPayload::event_id) so a retried delivery can be
                         // recognised as a repeat rather than double-counted.
+                        let domain_list: Vec<DomainUsagePayload> = domain_breakdown.values().cloned().collect();
+                        let net_stats_payload = if accumulated_rx_bytes > 0 || accumulated_tx_bytes > 0 || latest_active_connections > 0 {
+                            Some(NetworkStatsPayload {
+                                rx_bytes: accumulated_rx_bytes,
+                                tx_bytes: accumulated_tx_bytes,
+                                active_connections: latest_active_connections,
+                            })
+                        } else {
+                            None
+                        };
                         let payload = HeartbeatPayload {
                             event_id: Some(format!("evt_{}", Uuid::new_v4())),
+                            observed_at: Some(now_unix_ms()),
                             active_seconds: accumulated_active,
                             idle_seconds: accumulated_idle,
                             lock_state,
@@ -1163,6 +1217,8 @@ fn main() {
                             is_manual_break: is_break,
                             current_app: latest_app.clone(),
                             app_breakdown: if app_breakdown.is_empty() { None } else { Some(app_breakdown.clone()) },
+                            domain_breakdown: if domain_list.is_empty() { None } else { Some(domain_list) },
+                            net_stats: net_stats_payload,
                         };
                         let payload_for_retry = payload.clone();
                         match client::send_heartbeat(&cfg, payload).await {
@@ -1171,6 +1227,9 @@ fn main() {
                                 accumulated_active = 0;
                                 accumulated_idle = 0;
                                 app_breakdown.clear();
+                                domain_breakdown.clear();
+                                accumulated_rx_bytes = 0;
+                                accumulated_tx_bytes = 0;
                                 PENDING_ACTIVE_SECONDS.store(0, Ordering::SeqCst);
 
                                 let local_is_break = IS_MANUAL_BREAK.load(Ordering::SeqCst);
@@ -1221,17 +1280,22 @@ fn main() {
                                 }
 
                                 // Backend is reachable again: opportunistically drain anything
-                                // queued from a prior outage. Each queued entry is a past 60s
-                                // delta, so replaying it as its own heartbeat call is safe -- the
-                                // backend adds active/idle seconds incrementally per call, exactly
-                                // like the live tick above.
-                                if let Ok(queued) = state.offline_store.fetch_unsynced(10).await {
+                                // queued from a prior outage. Each queued entry carries its own
+                                // observedAt timestamp (falling back to SQLite's created_at for
+                                // rows queued by older agent builds) so the backend books both
+                                // active seconds and presence events at the exact minute the
+                                // employee actually worked, even across an internet drop or
+                                // next-morning reconnect.
+                                if let Ok(queued) = state.offline_store.fetch_unsynced(30).await {
                                     for evt in queued {
                                         if evt.event_type != "heartbeat" {
                                             continue;
                                         }
                                         match serde_json::from_str::<HeartbeatPayload>(&evt.payload) {
-                                            Ok(queued_payload) => {
+                                            Ok(mut queued_payload) => {
+                                                if queued_payload.observed_at.is_none() && evt.created_at > 0 {
+                                                    queued_payload.observed_at = Some(evt.created_at as u64);
+                                                }
                                                 match client::send_heartbeat(&cfg, queued_payload).await {
                                                     Ok(_) => {
                                                         let _ = state.offline_store.mark_synced(&evt.event_id).await;
@@ -1263,6 +1327,9 @@ fn main() {
                                             accumulated_active = 0;
                                             accumulated_idle = 0;
                                             app_breakdown.clear();
+                                            domain_breakdown.clear();
+                                            accumulated_rx_bytes = 0;
+                                            accumulated_tx_bytes = 0;
                                         }
                                         // If the disk write itself failed, keep accumulating in
                                         // memory and retry queuing next cycle rather than

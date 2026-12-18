@@ -289,14 +289,73 @@ let lastRetentionKey = null;
  * indefinitely, in a git-tracked file.
  */
 /**
- * Automatic clock-out (confirmed 2026-10-05): an hour after an employee's
- * shift ends (20:00 for 11:00-19:00), anyone who was present today and has
- * not clocked out is clocked out at their last sighting, or at the shift end
- * if they were still around. Worked time already stops at the shift end; this
- * makes the day over everywhere so a laptop left on overnight, an open break
- * or an open session can't spill into the next morning.
+ * Automatic clock-out:
+ * 1. Immediate offline post-shift close: As soon as an employee's scheduled
+ *    shift has ended (`nowMs >= s.scheduledEndAt`) and they are confirmed
+ *    offline (either their device explicitly transitioned to REMOTE/OFF_NETWORK,
+ *    or neither phone/sensor nor desktop workstation has sent a live heartbeat
+ *    in the last OFFLINE_POST_SHIFT_MS), they are clocked out automatically at
+ *    their last active timestamp (capped at scheduledEndAt for fixed non-overtime
+ *    shifts, or actual lastActiveAt for flexible/overtime shifts) so they never
+ *    receive false post-shift clock-out reminder emails or mobile alerts.
+ *    - For `flexibleHours` employees who have NOT yet completed their daily
+ *      `flexibleTargetMinutes`, we allow a 30-minute offline buffer after their
+ *      last activity before auto-closing (and if they return later that evening,
+ *      their next active workstation heartbeat automatically resumes the day).
+ * 2. Hard 1-hour safety cap (`AUTO_CLOCK_OUT_AFTER_MS = 60 min`): For regular
+ *    fixed-shift employees (neither `flexibleHours` nor `overtimeCounted`), if a
+ *    phone or laptop was left behind on office Wi-Fi, close the day 1 hour after
+ *    shift end so an open session cannot spill overnight.
  */
 const AUTO_CLOCK_OUT_AFTER_MS = 60 * 60 * 1000;
+const OFFLINE_POST_SHIFT_MS = 4 * 60 * 1000;
+const WORKSTATION_LIVE_MS = 3 * 60 * 1000;
+const FLEXIBLE_INCOMPLETE_OFFLINE_MS = 30 * 60 * 1000;
+
+async function isEmployeeOfflineAt(employeeId, dateKey, presenceDay, nowMs) {
+  const lastVerifiedAt = Number(presenceDay?.lastActiveAt || 0);
+
+  // Check if any workstation session for today is actively heartbeating
+  const liveWs = await db.prepare(`
+    SELECT last_heartbeat_at, status, lock_state
+    FROM workstation_sessions
+    WHERE employee_id = ? AND session_date = ? AND status IN ('ACTIVE', 'ON_BREAK')
+    ORDER BY last_heartbeat_at DESC LIMIT 1
+  `).get(employeeId, dateKey);
+
+  if (liveWs && liveWs.lock_state !== 'LOCKED' && liveWs.lock_state !== 'SLEEPING') {
+    const wsAge = nowMs - Number(liveWs.last_heartbeat_at || 0);
+    if (wsAge <= WORKSTATION_LIVE_MS) {
+      return { offline: false, reason: 'workstation_live', lastSeenAt: Math.max(lastVerifiedAt, Number(liveWs.last_heartbeat_at || 0)) };
+    }
+  }
+
+  // Check if an explicit off-office sighting (phone switched to LTE/home Wi-Fi) arrived AFTER the last office sighting
+  if (lastVerifiedAt > 0) {
+    const leftNetwork = await db.prepare(`
+      SELECT observed_at, location
+      FROM presence_events
+      WHERE employee_id = ? AND observed_at > ? AND location IN ('REMOTE', 'OFF_NETWORK')
+      ORDER BY observed_at DESC LIMIT 1
+    `).get(employeeId, lastVerifiedAt);
+
+    if (leftNetwork) {
+      return { offline: true, reason: 'left_office_network', lastSeenAt: lastVerifiedAt, offlineDurationMs: Math.max(0, nowMs - lastVerifiedAt) };
+    }
+  }
+
+  const lastAnyAt = Math.max(
+    lastVerifiedAt,
+    liveWs ? Number(liveWs.last_heartbeat_at || 0) : 0,
+  );
+  const offlineDurationMs = lastAnyAt > 0 ? Math.max(0, nowMs - lastAnyAt) : Infinity;
+
+  if (presenceDay?.status === 'AWAY' || offlineDurationMs >= OFFLINE_POST_SHIFT_MS) {
+    return { offline: true, reason: 'no_recent_signal', lastSeenAt: lastAnyAt, offlineDurationMs };
+  }
+
+  return { offline: false, reason: 'presence_recent', lastSeenAt: lastAnyAt, offlineDurationMs };
+}
 
 async function autoClockOut(nowMs = T.now()) {
   const dateKey = T.dateKey(nowMs);
@@ -312,24 +371,69 @@ async function autoClockOut(nowMs = T.now()) {
   for (const e of candidates) {
     try {
       const s = await schedule.resolve(e.id, dateKey);
-      if (!s.isWorkingDay || !s.scheduledEndAt || nowMs < s.scheduledEndAt + AUTO_CLOCK_OUT_AFTER_MS) continue;
+      if (!s.isWorkingDay || !s.scheduledEndAt || nowMs < s.scheduledEndAt) continue;
       const leave = await schedule.leaveOn(e.id, dateKey);
       if (leave && leave.fullDay) continue;
       const d = await P.deriveDay(e.id, dateKey, nowMs);
       if (!d.firstInAt) continue;                       // never arrived: nothing to close
-      const atMs = Math.min(Number(d.lastActiveAt || s.scheduledEndAt), s.scheduledEndAt);
+
+      const flexibleOrOvertime = Boolean(s.flexibleHours || s.overtimeCounted);
+      const pastHardSafetyCap = !flexibleOrOvertime && nowMs >= s.scheduledEndAt + AUTO_CLOCK_OUT_AFTER_MS;
+      const offlineCheck = await isEmployeeOfflineAt(e.id, dateKey, d, nowMs);
+
+      let shouldClose = false;
+      let actor = 'system:auto-clock-out';
+      let note = 'No clock-out an hour after the shift ended';
+
+      if (pastHardSafetyCap) {
+        shouldClose = true;
+      } else if (offlineCheck.offline) {
+        if (s.flexibleHours) {
+          // Check if flexible target has been reached; if not, give a 30-min offline grace
+          // before closing (and desktop heartbeat can auto-resume if they return before midnight).
+          const attDay = await A.deriveDay(e.id, dateKey, nowMs);
+          const targetMins = Number(s.flexibleTargetMinutes) || Number(s.dayEquivalentMinutes) || 480;
+          const hitTarget = (attDay?.day?.progressMinutes || 0) >= targetMins;
+          const nearMidnight = nowMs >= T.endOfDay(dateKey) - 5 * 60 * 1000;
+          if (hitTarget || nearMidnight || offlineCheck.offlineDurationMs >= FLEXIBLE_INCOMPLETE_OFFLINE_MS) {
+            shouldClose = true;
+            actor = 'system:offline-shift-end';
+            note = hitTarget
+              ? 'Flexible shift target completed and employee went offline'
+              : 'Employee offline after flexible core shift window';
+          }
+        } else {
+          // Standard or overtime shift: shift has ended AND employee is offline -> close immediately
+          shouldClose = true;
+          actor = 'system:offline-shift-end';
+          note = 'Employee went offline after shift end';
+        }
+      } else if (s.flexibleHours && nowMs >= T.endOfDay(dateKey) - 5 * 60 * 1000) {
+        shouldClose = true;
+        actor = 'system:auto-clock-out';
+        note = 'End-of-day automatic clock-out for flexible shift';
+      }
+
+      if (!shouldClose) continue;
+
+      const rawLastSeen = Number(d.lastActiveAt || offlineCheck.lastSeenAt || s.scheduledEndAt);
+      const cappedAt = flexibleOrOvertime
+        ? Math.min(rawLastSeen, nowMs)
+        : Math.min(rawLastSeen, s.scheduledEndAt);
+      const atMs = Math.max(cappedAt, Number(d.firstInAt));
+
       const r = await A.clockOut(e.id, {
-        atMs: Math.max(atMs, Number(d.firstInAt)), dateKey, source: 'SYSTEM', actor: 'system:auto-clock-out',
+        atMs, dateKey, source: 'SYSTEM', actor,
         nowMs, capOpenBreak: true,
       });
       if (!r) continue;
       done++;
       await db.prepare('INSERT INTO movements (at, type, employee_id, employee_name, details) VALUES (?,?,?,?,?)')
-        .run(nowMs, 'SHIFT_AUTO_CLOCKED_OUT', e.id, e.name, `Clocked out automatically at ${T.displayTime(r.atMs)}`);
+        .run(nowMs, 'SHIFT_AUTO_CLOCKED_OUT', e.id, e.name, `Clocked out automatically at ${T.displayTime(r.atMs)} (${offlineCheck.offline ? 'offline post-shift' : 'post-shift cap'})`);
       await audit({
         actor: 'system', action: 'AUTO_CLOCK_OUT', targetType: 'employee', targetId: e.id,
-        after: { dateKey, clockedOutAt: r.atMs },
-        note: 'No clock-out an hour after the shift ended',
+        after: { dateKey, clockedOutAt: r.atMs, trigger: actor },
+        note,
       });
     } catch (err) {
       console.error(`[jobs] auto clock-out failed for ${e.id}:`, err.message);
@@ -417,29 +521,37 @@ async function sendAttendanceReminders(nowMs = T.now()) {
       // 1. Check-In Reminder — at grace expiry (11:10 AM)
       // -----------------------------------------------------------------------
       if (nowMs >= s.latestOnTimeAt) {
+        const leave = await schedule.leaveOn(emp.id, todayKey);
+        if (leave && leave.fullDay) continue;
+
         // Derive today's attendance to check if any check-in exists.
         const day = await A.deriveDay(emp.id, todayKey, nowMs);
 
         if (!day.firstInAt) {
-          // No check-in recorded at all — send the reminder, but only once.
+          // No check-in recorded at all — send the reminder, durably deduplicated in Postgres + Redis.
+          const dedupeKey = `checkin-reminder:${emp.id}:${todayKey}`;
           const claimed = await claimOnce('checkin-reminder', `${emp.id}:${todayKey}`, REMINDER_TTL_SECONDS);
           if (claimed) {
-            await N.notify({
+            const ntf = await N.notify({
               employeeId: emp.id,
               category: 'ATTENDANCE',
               title: '⏰ Attendance Not Recorded',
               body: 'Your check-in has not been detected yet today. If you have arrived, please ensure your phone is connected to the office Wi-Fi. If the sensor failed, open the app to confirm your attendance.',
               severity: 'warning',
               link: '/attendance',
+              dedupeKey,
               nowMs,
             });
-            console.log(`[jobs] check-in reminder sent → ${emp.name} (${emp.id}) for ${todayKey}`);
+            if (!ntf.duplicate) {
+              console.log(`[jobs] check-in reminder sent → ${emp.name} (${emp.id}) for ${todayKey}`);
+            }
           }
         }
       }
 
       // -----------------------------------------------------------------------
-      // 2. Check-Out Reminder — at 7:05 PM (5 mins after scheduled end)
+      // 2. Check-Out Reminder — 5 mins after scheduled end (only if STILL ONLINE
+      //    and NOT actively working a flexible/overtime shift)
       // -----------------------------------------------------------------------
       const checkOutReminderAt = s.scheduledEndAt + 5 * 60 * 1000; // +5 mins
       if (nowMs >= checkOutReminderAt) {
@@ -451,22 +563,48 @@ async function sendAttendanceReminders(nowMs = T.now()) {
         `).get(emp.id, todayKey);
 
         if (!clockOutEvent) {
-          // No manual clock-out — check if they were even present today before sending.
-          const day = await A.deriveDay(emp.id, todayKey, nowMs);
-          if (day.firstInAt) {
-            // Was present but has not clocked out — send the reminder, but only once.
+          // Verify presence & online state: if the employee already left / went offline,
+          // autoClockOut handles closing their shift silently — NEVER nag an offline employee!
+          const pDay = await P.deriveDay(emp.id, todayKey, nowMs);
+          if (pDay.firstInAt) {
+            const offlineCheck = await isEmployeeOfflineAt(emp.id, todayKey, pDay, nowMs);
+            if (offlineCheck.offline) {
+              // Immediately auto-clock them out right now instead of sending any reminder
+              await autoClockOut(nowMs);
+              continue;
+            }
+
+            // If this employee has flexible hours and hasn't finished their daily target,
+            // or has overtime_counted and is actively working at their workstation, do not nag them at 7:05 PM.
+            const day = await A.deriveDay(emp.id, todayKey, nowMs);
+            if (s.flexibleHours) {
+              const targetMins = Number(s.flexibleTargetMinutes) || Number(s.dayEquivalentMinutes) || 480;
+              if ((day?.day?.progressMinutes || 0) < targetMins) {
+                continue;
+              }
+            }
+            if (s.overtimeCounted && offlineCheck.reason === 'workstation_live') {
+              continue;
+            }
+
+            // Still online in the office past shift end without clocking out — send at most ONCE (durably deduplicated).
+            const dedupeKey = `checkout-reminder:${emp.id}:${todayKey}`;
             const claimed = await claimOnce('checkout-reminder', `${emp.id}:${todayKey}`, REMINDER_TTL_SECONDS);
             if (claimed) {
-              await N.notify({
+              const endLabel = T.displayTime(s.scheduledEndAt);
+              const ntf = await N.notify({
                 employeeId: emp.id,
                 category: 'ATTENDANCE',
                 title: '🔔 Clock-Out Reminder',
-                body: 'It is 7:05 PM and your clock-out has not been recorded. If you have finished your working day, please clock out from the app so your attendance is accurately logged.',
+                body: `Your scheduled shift ended at ${endLabel} and your device is still detected online without a clock-out. If you have finished your working day, please clock out from the app so your attendance is accurately logged.`,
                 severity: 'info',
                 link: '/attendance',
+                dedupeKey,
                 nowMs,
               });
-              console.log(`[jobs] clock-out reminder sent → ${emp.name} (${emp.id}) for ${todayKey}`);
+              if (!ntf.duplicate) {
+                console.log(`[jobs] clock-out reminder sent → ${emp.name} (${emp.id}) for ${todayKey}`);
+              }
             }
           }
         }
@@ -509,7 +647,9 @@ async function sendBreakReminders(nowMs = T.now()) {
             employeeId: br.employee_id,
             category: 'BREAK',
             title: 'Break Reminder',
-            message: 'You have 5 minutes left on your break.',
+            body: 'You have 5 minutes left on your break.',
+            dedupeKey: `break-5m-reminder:${br.id}`,
+            sendEmail: false,
             nowMs,
           });
           console.log(`[jobs] 5m break reminder sent → ${br.employee_name} (${br.employee_id})`);
@@ -524,7 +664,9 @@ async function sendBreakReminders(nowMs = T.now()) {
             employeeId: br.employee_id,
             category: 'BREAK',
             title: 'Break Completed',
-            message: 'Your 30-minute break period has been completed. Please return to work to avoid deficit time.',
+            body: 'Your 30-minute break period has been completed. Please return to work to avoid deficit time.',
+            dedupeKey: `break-ended-reminder:${br.id}`,
+            sendEmail: false,
             nowMs,
           });
           console.log(`[jobs] break completed reminder sent → ${br.employee_name} (${br.employee_id})`);
@@ -556,6 +698,40 @@ async function scanAbsences(nowMs = T.now()) {
 // ---------------------------------------------------------------------------
 
 let timer = null;
+let tickInFlight = false;
+const MAINTENANCE_LOCK_KEY_1 = 847291;
+const MAINTENANCE_LOCK_KEY_2 = 104729;
+
+/**
+ * Runs `fn` under a session-level PostgreSQL advisory lock so if two backend
+ * processes (e.g. OCI production + a leftover Vercel cron or staging process)
+ * point at the same database, only ONE can execute maintenance jobs at a time.
+ */
+async function withMaintenanceLeaderLock(fn) {
+  let pgPool = null;
+  try {
+    pgPool = require('./db/pg/client').getPool();
+  } catch {
+    return fn();
+  }
+  const client = await pgPool.connect();
+  let locked = false;
+  try {
+    const res = await client.query('SELECT pg_try_advisory_lock($1, $2) AS locked', [MAINTENANCE_LOCK_KEY_1, MAINTENANCE_LOCK_KEY_2]);
+    locked = Boolean(res.rows?.[0]?.locked);
+    if (!locked) {
+      return;
+    }
+    return await fn();
+  } finally {
+    if (locked) {
+      try {
+        await client.query('SELECT pg_advisory_unlock($1, $2)', [MAINTENANCE_LOCK_KEY_1, MAINTENANCE_LOCK_KEY_2]);
+      } catch (_) {}
+    }
+    client.release();
+  }
+}
 
 /**
  * The full maintenance sweep: rollover, MAC-binding expiry, transitions,
@@ -567,33 +743,39 @@ let timer = null;
  * per invocation.
  */
 async function runMaintenanceTick(nowMs = T.now()) {
+  if (tickInFlight) return;
+  tickInFlight = true;
   try {
-    // First, so nobody past their final employment date is expected at work today.
-    try { await require('./domain/people').applyScheduledFormerEmployees(nowMs); } catch (err) { console.error('[jobs] former employees failed:', err.message); }
-    await rollover(nowMs);
-    // Its own guard: a stuck break silently books whole days as break time.
-    try { await A.closeStaleBreaks(null, nowMs); } catch (err) { console.error('[jobs] closeStaleBreaks failed:', err.message); }
-    try { await autoClockOut(nowMs); } catch (err) { console.error('[jobs] autoClockOut failed:', err.message); }
-    // Before transitions, so an employee whose binding has just lapsed is
-    // evaluated against the new reality rather than a stale one.
-    const expired = await bindings.expireStale(nowMs);
-    if (expired) console.log(`[jobs] ${expired} MAC binding(s) expired without reconfirmation`);
-    await detectTransitions(nowMs);
-    await evaluateWarnings(nowMs);
-    await scanAbsences(nowMs);
-    await sendAttendanceReminders(nowMs);
-    await sendBreakReminders(nowMs);
-    await accrueLeave(nowMs);
-    await notifyHrAlerts(nowMs);
-    // After rollover and the absence scan, so the day before the cut-off is
-    // settled and its suspected no-shows are on the preflight.
-    await payrollRun(nowMs);
-    await retention(nowMs);
-    void await nightlyBackup(nowMs);
+    await withMaintenanceLeaderLock(async () => {
+      // First, so nobody past their final employment date is expected at work today.
+      try { await require('./domain/people').applyScheduledFormerEmployees(nowMs); } catch (err) { console.error('[jobs] former employees failed:', err.message); }
+      await rollover(nowMs);
+      // Its own guard: a stuck break silently books whole days as break time.
+      try { await A.closeStaleBreaks(null, nowMs); } catch (err) { console.error('[jobs] closeStaleBreaks failed:', err.message); }
+      try { await autoClockOut(nowMs); } catch (err) { console.error('[jobs] autoClockOut failed:', err.message); }
+      // Before transitions, so an employee whose binding has just lapsed is
+      // evaluated against the new reality rather than a stale one.
+      const expired = await bindings.expireStale(nowMs);
+      if (expired) console.log(`[jobs] ${expired} MAC binding(s) expired without reconfirmation`);
+      await detectTransitions(nowMs);
+      await evaluateWarnings(nowMs);
+      await scanAbsences(nowMs);
+      await sendAttendanceReminders(nowMs);
+      await sendBreakReminders(nowMs);
+      await accrueLeave(nowMs);
+      await notifyHrAlerts(nowMs);
+      // After rollover and the absence scan, so the day before the cut-off is
+      // settled and its suspected no-shows are on the preflight.
+      await payrollRun(nowMs);
+      await retention(nowMs);
+      void await nightlyBackup(nowMs);
+    });
   } catch (err) {
     // A failing maintenance tick must never take the server (or the cron
     // request) down.
     console.error('[jobs] tick failed:', err.message);
+  } finally {
+    tickInFlight = false;
   }
 }
 
@@ -612,4 +794,4 @@ function stop() {
   timer = null;
 }
 
-module.exports = { start, stop, rollover, retention, autoClockOut, detectTransitions, evaluateWarnings, scanAbsences, accrueLeave, notifyHrAlerts, payrollRun, nightlyBackup, sendAttendanceReminders, runMaintenanceTick };
+module.exports = { start, stop, rollover, retention, autoClockOut, isEmployeeOfflineAt, detectTransitions, evaluateWarnings, scanAbsences, accrueLeave, notifyHrAlerts, payrollRun, nightlyBackup, sendAttendanceReminders, runMaintenanceTick };

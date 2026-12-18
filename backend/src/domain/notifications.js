@@ -8,17 +8,38 @@ const { db, audit } = require('../db');
 const events = require('../events');
 const T = require('../util/time');
 
+let hasDedupeColumn = null;
+async function supportsDedupeColumn() {
+  if (hasDedupeColumn !== null) return hasDedupeColumn;
+  try {
+    const row = await db.prepare(
+      "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'notifications' AND column_name = 'dedupe_key' LIMIT 1"
+    ).get();
+    hasDedupeColumn = Boolean(row);
+  } catch {
+    hasDedupeColumn = false;
+  }
+  return hasDedupeColumn;
+}
+
 /**
  * Creates a notification record and broadcasts it over SSE.
+ *
+ * When `dedupeKey` is supplied, the notification is durably deduplicated in
+ * PostgreSQL (`ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`).
+ * If another tick or process already created the notification for that key,
+ * this returns `{ duplicate: true, ... }` and suppresses both SSE and email.
  *
  * @param {Object} opts
  * @param {string|null} opts.employeeId - If set, targets the employee.
  * @param {string|null} opts.userId - If set, targets a specific HR user; if both employeeId and userId are null, targets all HR users.
- * @param {string} opts.category - LEAVE | CORRECTION | ABSENCE | DOCUMENT | WARNING | HR_ALERT | ATTENDANCE
+ * @param {string} opts.category - LEAVE | CORRECTION | ABSENCE | DOCUMENT | WARNING | HR_ALERT | ATTENDANCE | BREAK
  * @param {string} opts.title - Short descriptive title.
- * @param {string} opts.body - Actionable details.
+ * @param {string} opts.body - Actionable details (falls back to opts.message if provided).
  * @param {string} [opts.severity='info'] - info | warning | urgent
  * @param {string|null} [opts.link=null] - Deep link or action identifier (e.g. '/leave', 'corr_123', 'doc_456').
+ * @param {string|null} [opts.dedupeKey=null] - Optional durable idempotency key (e.g. 'checkout-reminder:emp_1:2026-12-17').
+ * @param {boolean} [opts.sendEmail=true] - Whether to also trigger email delivery when targeted to an employee.
  * @param {number} [opts.nowMs=T.now()] - Timestamp
  */
 async function notify({
@@ -27,16 +48,63 @@ async function notify({
   category,
   title,
   body,
+  message,
   severity = 'info',
   link = null,
+  dedupeKey = null,
+  sendEmail = true,
   nowMs = T.now(),
 }) {
+  const effectiveBody = body !== undefined && body !== null ? String(body) : String(message || '');
   const id = 'ntf_' + crypto.randomBytes(8).toString('hex');
+  const cleanDedupeKey = dedupeKey ? String(dedupeKey).trim() : null;
 
-  await db.prepare(`
-    INSERT INTO notifications (id, employee_id, user_id, category, title, body, severity, link, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(id, employeeId, userId, category, title, body, severity, link, nowMs);
+  if (cleanDedupeKey && await supportsDedupeColumn()) {
+    const inserted = await db.prepare(`
+      INSERT INTO notifications (id, employee_id, user_id, category, title, body, severity, link, dedupe_key, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
+      RETURNING id
+    `).get(id, employeeId, userId, category, title, effectiveBody, severity, link, cleanDedupeKey, nowMs);
+
+    if (!inserted || !inserted.id) {
+      return {
+        id: null,
+        duplicate: true,
+        dedupeKey: cleanDedupeKey,
+        employeeId,
+        userId,
+        category,
+        title,
+        body: effectiveBody,
+      };
+    }
+  } else {
+    if (cleanDedupeKey) {
+      // Fallback check if migration 044 has not run yet in an older environment
+      const existing = await db.prepare(`
+        SELECT id FROM notifications
+        WHERE employee_id IS NOT DISTINCT FROM ? AND category = ? AND title = ? AND created_at >= ?
+        LIMIT 1
+      `).get(employeeId, category, title, T.startOfDay(T.dateKey(nowMs)));
+      if (existing) {
+        return {
+          id: existing.id,
+          duplicate: true,
+          dedupeKey: cleanDedupeKey,
+          employeeId,
+          userId,
+          category,
+          title,
+          body: effectiveBody,
+        };
+      }
+    }
+    await db.prepare(`
+      INSERT INTO notifications (id, employee_id, user_id, category, title, body, severity, link, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, employeeId, userId, category, title, effectiveBody, severity, link, nowMs);
+  }
 
   const payload = {
     id,
@@ -44,9 +112,10 @@ async function notify({
     userId,
     category,
     title,
-    body,
+    body: effectiveBody,
     severity,
     link,
+    dedupeKey: cleanDedupeKey,
     createdAt: nowMs,
     at: T.displayTime(nowMs),
     date: T.dateKey(nowMs),
@@ -60,14 +129,14 @@ async function notify({
   } catch (_) {}
 
   // If targeted to an employee, dispatch notification email in background if configured
-  if (employeeId) {
+  if (employeeId && sendEmail !== false && category !== 'BREAK') {
     try {
       const mailer = require('./mailer');
       mailer.sendNotificationEmail({
         employeeId,
         category,
         title,
-        body,
+        body: effectiveBody,
         severity,
         link,
         nowMs,

@@ -5,6 +5,7 @@
 // and the backend's CORS stays locked down.
 
 import type {
+  DomainUsageItem,
   AbsenceRecord,
   FormerEmployee,
   AbsenceReviewPreview,
@@ -1242,7 +1243,7 @@ export const api = {
     request<{ status: string; anomalies: ProcessAnomalyItem[] }>('/api/admin/anomalies'),
 
   fetchAppUsage: (date?: string) =>
-    request<{ status: string; dateKey: string; appUsage: AppUsageItem[] }>(`/api/admin/app-usage${date ? `?date=${encodeURIComponent(date)}` : ''}`),
+    request<{ status: string; dateKey: string; appUsage: AppUsageItem[]; domainUsage?: DomainUsageItem[] }>(`/api/admin/app-usage${date ? `?date=${encodeURIComponent(date)}` : ''}`),
 
   fetchEmployeeAppBacklog: (employeeId: string, startDate?: string, endDate?: string) => {
     const params = new URLSearchParams();
@@ -1431,11 +1432,18 @@ export const api = {
       body: JSON.stringify(data),
     }),
 
+  fetchEmployeeBreaksOnDate: (employeeId: string, dateKey: string) =>
+    request<import('./types').DayBreaksInfo>(
+      `/api/shifts/breaks/${encodeURIComponent(employeeId)}/${encodeURIComponent(dateKey)}`
+    ),
+
   addManualBreak: (data: import('./types').ManualBreakInput) =>
     request<{
       status: string;
       message: string;
-      record: any;
+      previousBreakMinutes?: number;
+      breakRecord?: any;
+      record?: any;
       dayView: any;
     }>('/api/shifts/manual-break', {
       method: 'POST',

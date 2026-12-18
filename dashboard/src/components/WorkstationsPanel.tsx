@@ -5,6 +5,7 @@ import { api } from '../lib/api';
 import type {
   WorkstationItem,
   AppUsageItem,
+  DomainUsageItem,
   EmployeeAppBacklog,
   ScreenshotStorageStats,
   ScreenshotItem,
@@ -110,9 +111,10 @@ export function WorkstationsPanel({
 } = {}) {
   const [workstations, setWorkstations] = useState<WorkstationItem[]>([]);
   const [appUsage, setAppUsage] = useState<AppUsageItem[]>([]);
+  const [domainUsage, setDomainUsage] = useState<DomainUsageItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'workstations' | 'app_usage' | 'app_backlog'>('workstations');
+  const [activeTab, setActiveTab] = useState<'workstations' | 'domain_usage' | 'app_usage' | 'app_backlog'>('workstations');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Screenshot Storage Stats State
@@ -164,6 +166,7 @@ export function WorkstationsPanel({
       ]);
       setWorkstations(wsRes.workstations || []);
       setAppUsage(appRes.appUsage || []);
+      setDomainUsage(appRes.domainUsage || []);
       if (statsRes) {
         setStorageStats(statsRes);
         setRetentionDaysInput(String(statsRes.retentionDays || 30));
@@ -378,6 +381,74 @@ export function WorkstationsPanel({
   const inOfficeCount = workstations.filter(w => w.inOffice).length;
   const breakCount = workstations.filter(w => w.status === 'ON_BREAK' || w.status === 'AWAY' || w.status === 'IDLE').length;
   const totalAppsTracked = appUsage.length;
+  const totalDomainsTracked = React.useMemo(() => {
+    const uniq = new Set(domainUsage.map(d => d.domain));
+    return uniq.size;
+  }, [domainUsage]);
+
+  const domainEmployeeGroups = React.useMemo(() => {
+    const map = new Map<string, {
+      employeeId: string;
+      employeeName: string;
+      totalSeconds: number;
+      totalBytesRx: number;
+      totalBytesTx: number;
+      domains: DomainUsageItem[];
+      platform: string;
+      deviceModel: string;
+      lastVisited: string;
+    }>();
+
+    for (const d of domainUsage) {
+      const key = d.employeeId || d.employeeName;
+      let group = map.get(key);
+      if (!group) {
+        group = {
+          employeeId: d.employeeId,
+          employeeName: d.employeeName,
+          totalSeconds: 0,
+          totalBytesRx: 0,
+          totalBytesTx: 0,
+          domains: [],
+          platform: d.platform,
+          deviceModel: d.deviceModel,
+          lastVisited: d.lastVisitedAt,
+        };
+        map.set(key, group);
+      }
+      group.totalSeconds += (d.activeSeconds || 0);
+      group.totalBytesRx += (d.bytesRx || 0);
+      group.totalBytesTx += (d.bytesTx || 0);
+      group.domains.push(d);
+      if (d.lastVisitedAt && (!group.lastVisited || d.lastVisitedAt > group.lastVisited)) {
+        group.lastVisited = d.lastVisitedAt;
+      }
+    }
+
+    for (const group of map.values()) {
+      group.domains.sort((a, b) => (b.activeSeconds || 0) - (a.activeSeconds || 0));
+    }
+
+    return Array.from(map.values()).sort((a, b) => b.totalSeconds - a.totalSeconds);
+  }, [domainUsage]);
+
+  const filteredDomainGroups = React.useMemo(() => {
+    const q = searchQuery.toLowerCase().trim();
+    if (!q) return domainEmployeeGroups;
+    return domainEmployeeGroups
+      .map(group => {
+        const matchesEmp = group.employeeName.toLowerCase().includes(q);
+        const matchingDomains = group.domains.filter(
+          d => d.domain.toLowerCase().includes(q) || d.browser.toLowerCase().includes(q)
+        );
+        if (matchesEmp) return group;
+        if (matchingDomains.length > 0) {
+          return { ...group, domains: matchingDomains };
+        }
+        return null;
+      })
+      .filter((g): g is NonNullable<typeof g> => g !== null);
+  }, [domainEmployeeGroups, searchQuery]);
 
   const employeeGroups = React.useMemo(() => {
     const map = new Map<string, {
@@ -574,14 +645,14 @@ export function WorkstationsPanel({
         </div>
 
         <div className="glass-panel rounded-2xl p-4 border border-indigo-500/20 bg-indigo-500/5">
-          <div className="text-xs font-semibold uppercase tracking-wider text-indigo-400">Apps Tracked Today</div>
-          <div className="mt-2 text-2xl font-bold text-white">{totalAppsTracked}</div>
-          <div className="mt-1 text-[11px] text-slate-400">Software activity logs</div>
+          <div className="text-xs font-semibold uppercase tracking-wider text-indigo-400">Apps & Domains Today</div>
+          <div className="mt-2 text-2xl font-bold text-white">{totalAppsTracked} <span className="text-sm font-mono text-cyan-300">/ {totalDomainsTracked} sites</span></div>
+          <div className="mt-1 text-[11px] text-slate-400">Software & domain-level logs</div>
         </div>
       </div>
 
       {/* Tabs */}
-      <div className="flex border-b border-slate-800 gap-6">
+      <div className="flex flex-wrap border-b border-slate-800 gap-6">
         <button
           onClick={() => setActiveTab('workstations')}
           className={`pb-3 text-sm font-semibold transition-colors flex items-center gap-2 cursor-pointer ${
@@ -591,6 +662,16 @@ export function WorkstationsPanel({
           }`}
         >
           <MonitorIcon className="h-4 w-4 shrink-0" /> Active Workstations ({workstations.length})
+        </button>
+        <button
+          onClick={() => setActiveTab('domain_usage')}
+          className={`pb-3 text-sm font-semibold transition-colors flex items-center gap-2 cursor-pointer ${
+            activeTab === 'domain_usage'
+              ? 'text-teal-400 border-b-2 border-teal-400'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <GlobeIcon className="h-4 w-4 shrink-0" /> Websites & Domains ({domainUsage.length})
         </button>
         <button
           onClick={() => setActiveTab('app_usage')}
@@ -788,6 +869,174 @@ export function WorkstationsPanel({
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {/* Tab: Domain-Level Website Usage */}
+      {activeTab === 'domain_usage' && (
+        <div className="space-y-4">
+          <div className="glass-panel rounded-2xl p-4 border border-slate-800 flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
+            <div>
+              <div className="text-sm font-semibold text-slate-200 flex items-center gap-2">
+                <GlobeIcon className="h-4 w-4 shrink-0 text-cyan-400" /> Visited Websites & Domains (Per Employee)
+              </div>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Domain-level telemetry collected via the WorkSync Chromium Extension (<span className="font-mono text-slate-300">tabs/windows/idle</span>) and Native Windows ETW / IP Helper network collector.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+              <input
+                type="text"
+                placeholder="Search domain, browser, or employee..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-teal-500 flex-1 md:w-64"
+              />
+            </div>
+          </div>
+
+          {filteredDomainGroups.length === 0 ? (
+            <div className="glass-panel rounded-2xl p-8 text-center text-slate-500 border border-slate-800">
+              No domain-level browsing activity logged yet today. Install the WorkSync Browser Companion or run the updated Desktop Agent to capture visited domains.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {filteredDomainGroups.map(group => {
+                const key = `dom_${group.employeeId || group.employeeName}`;
+                const open = searchQuery.trim().length > 0 || expandedEmployees[key] !== false;
+                const topDomain = group.domains[0];
+                const formattedTotal = formatAppDuration(group.totalSeconds);
+                const totalBytes = group.totalBytesRx + group.totalBytesTx;
+
+                return (
+                  <div
+                    key={key}
+                    className="glass-panel rounded-2xl border border-slate-800 overflow-hidden transition-all duration-200"
+                  >
+                    <div
+                      onClick={() =>
+                        setExpandedEmployees(prev => ({
+                          ...prev,
+                          [key]: !(prev[key] !== false),
+                        }))
+                      }
+                      className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer hover:bg-slate-900/40 transition-colors"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-cyan-500/20 to-indigo-500/20 border border-cyan-500/30 flex items-center justify-center text-lg font-bold text-cyan-300 shrink-0">
+                          {group.employeeName.charAt(0).toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-semibold text-white text-sm truncate flex items-center gap-2">
+                            <span>{group.employeeName}</span>
+                            <span className="text-xs font-normal text-slate-400">
+                              ({group.domains.length} {group.domains.length === 1 ? 'domain' : 'domains'})
+                            </span>
+                          </div>
+                          <div className="text-xs text-slate-400 flex flex-wrap items-center gap-2 mt-0.5">
+                            <span className="capitalize">{group.platform}</span>
+                            <span>•</span>
+                            <span>Top site: <strong className="text-cyan-300 font-mono">{topDomain ? topDomain.domain : 'None'}</strong></span>
+                            {totalBytes > 0 && (
+                              <>
+                                <span>•</span>
+                                <span className="font-mono text-[11px] text-slate-300">
+                                  ↓ {formatBytes(group.totalBytesRx)} / ↑ {formatBytes(group.totalBytesTx)}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-4">
+                        <div className="text-right">
+                          <div className="text-sm font-bold text-cyan-400 font-mono">{formattedTotal}</div>
+                          <div className="text-[10px] text-slate-400">Active web time</div>
+                        </div>
+                        <span className="text-xs text-slate-400 bg-slate-800/80 px-2.5 py-1 rounded-lg border border-slate-700">
+                          {open ? <>Collapse <ChevronUpIcon className="inline-block h-3.5 w-3.5" /></> : <>View Sites <ChevronDownIcon className="inline-block h-3.5 w-3.5" /></>}
+                        </span>
+                      </div>
+                    </div>
+
+                    {open && (
+                      <div className="border-t border-slate-800/80 bg-slate-950/60 p-4">
+                        <div className="overflow-x-auto rounded-xl border border-slate-800/70">
+                          <table className="w-full text-left text-sm text-slate-300">
+                            <thead className="bg-slate-900/90 text-[11px] font-semibold uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                              <tr>
+                                <th className="py-2.5 px-3.5">Domain</th>
+                                <th className="py-2.5 px-3.5">Browser</th>
+                                <th className="py-2.5 px-3.5">Collector Source</th>
+                                <th className="py-2.5 px-3.5">Active Duration</th>
+                                <th className="py-2.5 px-3.5">Share of Web Time</th>
+                                <th className="py-2.5 px-3.5">Interface Traffic</th>
+                                <th className="py-2.5 px-3.5">Last Visited</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-800/50">
+                              {group.domains.map(dom => {
+                                const cat = getAppCategory(dom.domain, 'WEBSITE');
+                                const formatted = formatAppDuration(dom.activeSeconds);
+                                const sharePct = group.totalSeconds > 0
+                                  ? Math.min(100, Math.round((dom.activeSeconds / group.totalSeconds) * 100))
+                                  : 0;
+                                const srcBadge = dom.source === 'EXTENSION'
+                                  ? { label: 'Extension Tab', cls: 'text-emerald-300 bg-emerald-500/10 border-emerald-500/30' }
+                                  : dom.source === 'ETW_NET'
+                                  ? { label: 'ETW / IP Helper', cls: 'text-sky-300 bg-sky-500/10 border-sky-500/30' }
+                                  : { label: 'Window Title', cls: 'text-slate-300 bg-slate-700/40 border-slate-600/40' };
+
+                                return (
+                                  <tr key={dom.id} className="hover:bg-slate-900/40 transition-colors">
+                                    <td className="py-2.5 px-3.5">
+                                      <div className="flex items-center gap-2.5">
+                                        <span className={`inline-flex items-center justify-center h-7 w-7 rounded-lg border text-sm ${cat.badgeClass}`}>
+                                          {cat.icon}
+                                        </span>
+                                        <div>
+                                          <div className="font-mono font-semibold text-white text-xs">{dom.domain}</div>
+                                          <span className="text-[10px] text-slate-400">{cat.label}</span>
+                                        </div>
+                                      </div>
+                                    </td>
+                                    <td className="py-2.5 px-3.5 text-xs font-medium text-slate-200">{dom.browser}</td>
+                                    <td className="py-2.5 px-3.5">
+                                      <span className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[10px] font-semibold ${srcBadge.cls}`}>
+                                        {srcBadge.label}
+                                      </span>
+                                    </td>
+                                    <td className="py-2.5 px-3.5">
+                                      <span className="font-mono font-bold text-emerald-400 text-xs">{formatted}</span>
+                                    </td>
+                                    <td className="py-2.5 px-3.5">
+                                      <div className="flex items-center gap-2.5">
+                                        <div className="w-24 bg-slate-800 rounded-full h-1.5 overflow-hidden">
+                                          <div className="bg-cyan-400 h-full rounded-full" style={{ width: `${sharePct}%` }} />
+                                        </div>
+                                        <span className="font-mono text-xs font-semibold text-slate-300">{sharePct}%</span>
+                                      </div>
+                                    </td>
+                                    <td className="py-2.5 px-3.5 font-mono text-[11px] text-slate-400">
+                                      {dom.bytesRx + dom.bytesTx > 0
+                                        ? `↓ ${formatBytes(dom.bytesRx)} · ↑ ${formatBytes(dom.bytesTx)}`
+                                        : '—'}
+                                    </td>
+                                    <td className="py-2.5 px-3.5 text-xs text-slate-400">{dom.lastVisitedAt}</td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
