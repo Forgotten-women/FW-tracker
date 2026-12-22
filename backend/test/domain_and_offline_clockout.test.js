@@ -192,7 +192,42 @@ test('standard shift employee who goes offline before/at shift end is auto-clock
   assert.equal(reminders.length, 0, 'offline auto-clocked-out employee must receive zero clock-out reminders');
 });
 
-test('flexible-hours employee working past core shift end is NOT nagged at 7:05 PM and can auto-resume evening work after an offline pause', async () => {
+test('everyone still online is auto-clocked out 5 minutes after shift end at the shift end time, with no clock-out reminder', async () => {
+  clock = at('11:02');
+  const p = await enrolEmployee('Still Online At Shift End', {
+    workEmail: 'stillonline@forgottenwomen.org',
+  });
+  for (const t of ['11:02', '18:58', '19:02']) {
+    clock = at(t);
+    await json('POST', '/api/desktop/heartbeat', {
+      headers: p.laptop,
+      body: { activeSeconds: 60, idleSeconds: 0, lockState: 'UNLOCKED', lockDurationSeconds: 0, localIp: '192.168.18.79' },
+    });
+  }
+  const clockOuts = () => db.prepare(
+    "SELECT occurred_at, created_by FROM attendance_events WHERE employee_id = ? AND date_key = ? AND event_type = 'CLOCK_OUT' AND voided_at IS NULL"
+  ).all(p.employeeId, DATE);
+
+  // 4 minutes after shift end and still online: not closed yet.
+  clock = at('19:04');
+  await jobs.autoClockOut(clock);
+  assert.equal((await clockOuts()).length, 0, 'online employee is not closed before the 5-minute mark');
+
+  // 5 minutes after shift end: closed, recorded at the shift end time.
+  clock = at('19:05');
+  await jobs.autoClockOut(clock);
+  const outs = await clockOuts();
+  assert.equal(outs.length, 1, 'closed 5 minutes after the shift ended');
+  assert.equal(Number(outs[0].occurred_at), at('19:00'), 'clock-out is recorded at the shift end time');
+
+  await jobs.sendAttendanceReminders(clock);
+  const reminders = await db.prepare(
+    "SELECT * FROM notifications WHERE employee_id = ? AND title LIKE '%Clock-Out%'"
+  ).all(p.employeeId);
+  assert.equal(reminders.length, 0, 'no clock-out reminder is ever sent');
+});
+
+test('flexible-hours employee is auto-clocked out 5 minutes after shift end like everyone else, gets no reminder, and the close is final', async () => {
   clock = at('14:00');
   const flex = await enrolEmployee('Flexible Evening Worker', {
     flexibleHours: true,
@@ -210,7 +245,7 @@ test('flexible-hours employee working past core shift end is NOT nagged at 7:05 
     assert.equal(r.body.outsideWorkingHours, false, `flexible heartbeat at ${t} must be accepted inside working hours`);
   }
 
-  // At 19:05, they are still working toward their 480m target -> NO clock-out reminder!
+  // At 19:05 (5 minutes after shift end) everyone is closed, flexible hours included, and nobody gets a reminder.
   clock = at('19:05');
   await jobs.autoClockOut(clock);
   await jobs.sendAttendanceReminders(clock);
@@ -218,24 +253,22 @@ test('flexible-hours employee working past core shift end is NOT nagged at 7:05 
   const reminders = await db.prepare(
     "SELECT * FROM notifications WHERE employee_id = ? AND title LIKE '%Clock-Out%'"
   ).all(flex.employeeId);
-  assert.equal(reminders.length, 0, 'flexible employee still completing target must not receive 7:05 PM clock-out nag');
+  assert.equal(reminders.length, 0, 'no clock-out reminder is ever sent');
 
-  // Now they go offline for 35 minutes (19:04 -> 19:40) -> offline auto-close closes the pause
-  clock = at('19:40');
-  await jobs.autoClockOut(clock);
-  let activeOut = await db.prepare(
-    "SELECT id FROM attendance_events WHERE employee_id = ? AND date_key = ? AND event_type = 'CLOCK_OUT' AND voided_at IS NULL"
+  const activeOut = await db.prepare(
+    "SELECT id, created_by FROM attendance_events WHERE employee_id = ? AND date_key = ? AND event_type = 'CLOCK_OUT' AND voided_at IS NULL"
   ).all(flex.employeeId, DATE);
-  assert.equal(activeOut.length, 1, '35m offline pause past core shift end auto-closes cleanly');
+  assert.equal(activeOut.length, 1, 'flexible employee is closed 5 minutes after shift end');
+  assert.equal(activeOut[0].created_by, 'system:auto-clock-out');
 
-  // At 20:30 they open their laptop to finish their remaining evening hours -> auto-resumes!
+  // The 5-minute close is final: opening the laptop later that evening does not reopen the day.
   clock = at('20:30');
   const eveningHb = await json('POST', '/api/desktop/heartbeat', {
     headers: flex.laptop,
     body: { activeSeconds: 60, idleSeconds: 0, lockState: 'UNLOCKED', lockDurationSeconds: 0, localIp: '192.168.18.88' },
   });
   assert.equal(eveningHb.status, 200);
-  assert.equal(eveningHb.body.workstationStatus, 'ACTIVE', 'flexible employee returning in the evening auto-resumes active tracking');
+  assert.notEqual(eveningHb.body.workstationStatus, 'ACTIVE', 'a day closed by the 5-minute auto clock-out stays closed');
 });
 
 test('durable dedupeKey prevents duplicate Clock-Out reminder notifications and duplicate emails across concurrent calls', async (t) => {

@@ -302,12 +302,13 @@ let lastRetentionKey = null;
  *      `flexibleTargetMinutes`, we allow a 30-minute offline buffer after their
  *      last activity before auto-closing (and if they return later that evening,
  *      their next active workstation heartbeat automatically resumes the day).
- * 2. Hard 1-hour safety cap (`AUTO_CLOCK_OUT_AFTER_MS = 60 min`): For regular
- *    fixed-shift employees (neither `flexibleHours` nor `overtimeCounted`), if a
- *    phone or laptop was left behind on office Wi-Fi, close the day 1 hour after
- *    shift end so an open session cannot spill overnight.
+ * 2. Everyone is closed AUTO_CLOCK_OUT_AFTER_MS (5 minutes) after their
+ *    scheduled shift end, whether or not their phone or laptop is still online,
+ *    and whether the shift is fixed, flexible or overtime-counted. Nobody is
+ *    sent a clock-out reminder any more (HR decision, 2026-12-22): the system
+ *    closes the day instead.
  */
-const AUTO_CLOCK_OUT_AFTER_MS = 60 * 60 * 1000;
+const AUTO_CLOCK_OUT_AFTER_MS = 5 * 60 * 1000;
 const OFFLINE_POST_SHIFT_MS = 4 * 60 * 1000;
 const WORKSTATION_LIVE_MS = 3 * 60 * 1000;
 const FLEXIBLE_INCOMPLETE_OFFLINE_MS = 30 * 60 * 1000;
@@ -378,12 +379,12 @@ async function autoClockOut(nowMs = T.now()) {
       if (!d.firstInAt) continue;                       // never arrived: nothing to close
 
       const flexibleOrOvertime = Boolean(s.flexibleHours || s.overtimeCounted);
-      const pastHardSafetyCap = !flexibleOrOvertime && nowMs >= s.scheduledEndAt + AUTO_CLOCK_OUT_AFTER_MS;
+      const pastHardSafetyCap = nowMs >= s.scheduledEndAt + AUTO_CLOCK_OUT_AFTER_MS;
       const offlineCheck = await isEmployeeOfflineAt(e.id, dateKey, d, nowMs);
 
       let shouldClose = false;
       let actor = 'system:auto-clock-out';
-      let note = 'No clock-out an hour after the shift ended';
+      let note = 'No clock-out 5 minutes after the shift ended';
 
       if (pastHardSafetyCap) {
         shouldClose = true;
@@ -492,10 +493,10 @@ async function nightlyBackup(nowMs = T.now()) {
 // Check-in reminder: fires at 11:10 AM (the moment grace expires) if no check-in
 // has been recorded yet for a scheduled working day.
 //
-// Check-out reminder: fires at 7:05 PM (5 mins after shift end) if no manual
-// clock-out event has been recorded.
+// There is no check-out reminder: autoClockOut closes everyone 5 minutes after
+// their shift ends.
 //
-// Both fire ONCE per employee per day. Tracking is via claimOnce (Redis,
+// The check-in reminder fires ONCE per employee per day. Tracking is via claimOnce (Redis,
 // shared across instances, see lib/dedupe.js) keyed on "employeeId:dateKey"
 // -- NOT an in-memory Set. Vercel Cron can invoke this on a different,
 // possibly cold, Lambda instance every time it fires, so an in-memory Set
@@ -549,66 +550,7 @@ async function sendAttendanceReminders(nowMs = T.now()) {
         }
       }
 
-      // -----------------------------------------------------------------------
-      // 2. Check-Out Reminder — 5 mins after scheduled end (only if STILL ONLINE
-      //    and NOT actively working a flexible/overtime shift)
-      // -----------------------------------------------------------------------
-      const checkOutReminderAt = s.scheduledEndAt + 5 * 60 * 1000; // +5 mins
-      if (nowMs >= checkOutReminderAt) {
-        // Check if a CLOCK_OUT attendance event exists for today.
-        const clockOutEvent = await db.prepare(`
-          SELECT id FROM attendance_events
-          WHERE employee_id = ? AND date_key = ? AND event_type = 'CLOCK_OUT' AND voided_at IS NULL
-          LIMIT 1
-        `).get(emp.id, todayKey);
-
-        if (!clockOutEvent) {
-          // Verify presence & online state: if the employee already left / went offline,
-          // autoClockOut handles closing their shift silently — NEVER nag an offline employee!
-          const pDay = await P.deriveDay(emp.id, todayKey, nowMs);
-          if (pDay.firstInAt) {
-            const offlineCheck = await isEmployeeOfflineAt(emp.id, todayKey, pDay, nowMs);
-            if (offlineCheck.offline) {
-              // Immediately auto-clock them out right now instead of sending any reminder
-              await autoClockOut(nowMs);
-              continue;
-            }
-
-            // If this employee has flexible hours and hasn't finished their daily target,
-            // or has overtime_counted and is actively working at their workstation, do not nag them at 7:05 PM.
-            const day = await A.deriveDay(emp.id, todayKey, nowMs);
-            if (s.flexibleHours) {
-              const targetMins = Number(s.flexibleTargetMinutes) || Number(s.dayEquivalentMinutes) || 480;
-              if ((day?.day?.progressMinutes || 0) < targetMins) {
-                continue;
-              }
-            }
-            if (s.overtimeCounted && offlineCheck.reason === 'workstation_live') {
-              continue;
-            }
-
-            // Still online in the office past shift end without clocking out — send at most ONCE (durably deduplicated).
-            const dedupeKey = `checkout-reminder:${emp.id}:${todayKey}`;
-            const claimed = await claimOnce('checkout-reminder', `${emp.id}:${todayKey}`, REMINDER_TTL_SECONDS);
-            if (claimed) {
-              const endLabel = T.displayTime(s.scheduledEndAt);
-              const ntf = await N.notify({
-                employeeId: emp.id,
-                category: 'ATTENDANCE',
-                title: '🔔 Clock-Out Reminder',
-                body: `Your scheduled shift ended at ${endLabel} and your device is still detected online without a clock-out. If you have finished your working day, please clock out from the app so your attendance is accurately logged.`,
-                severity: 'info',
-                link: '/attendance',
-                dedupeKey,
-                nowMs,
-              });
-              if (!ntf.duplicate) {
-                console.log(`[jobs] clock-out reminder sent → ${emp.name} (${emp.id}) for ${todayKey}`);
-              }
-            }
-          }
-        }
-      }
+      // No check-out reminder: autoClockOut closes everyone 5 minutes after shift end.
     } catch (err) {
       console.error(`[jobs] attendance reminder error for employee ${emp.id}:`, err.message);
     }
