@@ -177,9 +177,13 @@ test('the penalty is fixed, separate from settlement, and never applied twice', 
 });
 
 test('with too little annual leave the charge is refused, or held as an outstanding adjustment on request', async () => {
-  const emp = await makeEmployee('emp_dp_outstanding', '2026-10-20'); // no month of service completed: nothing accrued
+  // Started 10 days ago on the real clock: no month of service completed, nothing accrued.
+  // The leave charge reads today's real balance, so a fixed start date stops holding
+  // as soon as a month of real time has passed.
+  const today = T.dateKey();
+  const emp = await makeEmployee('emp_dp_outstanding', T.dateKey(T.now() - 10 * 86_400_000));
   await postDeficit(emp, 960, `${BASE}-10`); // 2 deficit days
-  const bal = await L.balanceFor(emp, `${BASE}-15`);
+  const bal = await L.balanceFor(emp, today);
   assert.ok(bal.availableDays < 2, `test needs a short balance, got ${bal.availableDays}`);
 
   // 36.3: the warning, nothing written.
@@ -195,7 +199,7 @@ test('with too little annual leave the charge is refused, or held as an outstand
     actor: 'user:hr', approvedBy: 'HR Manager', allowOutstanding: true, nowMs: NOW,
   });
   assert.ok(r.outstandingId);
-  const after = await L.balanceFor(emp, `${BASE}-15`);
+  const after = await L.balanceFor(emp, today);
   assert.ok(after.availableDays >= -0.005, 'the balance never goes below zero');
   const outstanding = await L.listOutstandingAdjustments(emp);
   assert.equal(outstanding.length, 1);
