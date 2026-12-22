@@ -19,14 +19,25 @@ permissions:
 jobs:
   build-desktop:
     name: Build ${{ matrix.platform == 'windows-latest' && 'Windows .msi' || 'macOS .dmg' }}
-    runs-on: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
 
     strategy:
       fail-fast: false
       matrix:
-        platform:
-          - windows-latest    # → produces office-tracker-agent_1.0.0_x64_en-US.msi
-          - macos-latest      # → produces office-tracker-agent_1.0.0_x64.dmg
+        # `platform` is the logical target the steps below test for; `runner` is
+        # the machine it runs on. They are split because GitHub's macOS arm64
+        # pool (macos-latest) ran out of capacity on 2026-12-22 and the job was
+        # never given a runner. The universal build is cross-compiled for both
+        # CPUs, so an Intel runner (a separate pool) produces the same .dmg.
+        # To switch pools without a commit, set the repository variable
+        # MAC_RUNNER (Settings > Secrets and variables > Actions > Variables),
+        # e.g. to macos-latest.
+        include:
+          - platform: windows-latest   # → office-tracker-agent_x64_en-US.msi
+            runner: windows-latest
+          - platform: macos-latest     # → universal .dmg (Intel + Apple Silicon)
+            runner: ${{ vars.MAC_RUNNER || 'macos-15-intel' }}
 
     steps:
       # ── 1. Checkout ──────────────────────────────────────────────────────────
