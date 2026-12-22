@@ -19,6 +19,50 @@ static TRACKER: Mutex<ProcessAnomalyTracker> = Mutex::new(ProcessAnomalyTracker 
     last_sample_epoch: 0,
 });
 
+/// Cross-platform window inspection via xcap (CoreGraphics + NSWorkspace on macOS,
+/// Win32 on Windows). Requires zero AppleEvents / Accessibility TCC permissions on macOS.
+pub fn front_window_details_via_xcap() -> Option<(u32, String, String)> {
+    let windows = xcap::Window::all().ok()?;
+    let mut fallback: Option<(u32, String)> = None;
+
+    for w in windows {
+        if !w.is_focused().unwrap_or(false) {
+            continue;
+        }
+        let app = w.app_name().unwrap_or_default().trim().to_string();
+        if app.is_empty() {
+            continue;
+        }
+        let lower = app.to_lowercase();
+        if matches!(
+            lower.as_str(),
+            "window server"
+                | "windowserver"
+                | "dock"
+                | "control center"
+                | "systemuiserver"
+                | "notification center"
+                | "spotlight"
+                | "loginwindow"
+        ) {
+            continue;
+        }
+        let pid = w.pid().unwrap_or(0);
+        if fallback.is_none() {
+            fallback = Some((pid, lower.clone()));
+        }
+        if w.is_minimized().unwrap_or(false) {
+            continue;
+        }
+        let title = w.title().unwrap_or_default().trim().to_string();
+        if !title.is_empty() {
+            return Some((pid, lower, title));
+        }
+    }
+
+    fallback.map(|(pid, app)| (pid, app, String::new()))
+}
+
 #[cfg(target_os = "windows")]
 pub fn get_foreground_window_details() -> Option<(u32, String, String)> {
     use std::mem;
@@ -49,7 +93,7 @@ pub fn get_foreground_window_details() -> Option<(u32, String, String)> {
 
         let process_handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if process_handle == 0 {
-            return None;
+            return front_window_details_via_xcap();
         }
 
         let mut buffer: [u16; 1024] = mem::zeroed();
@@ -71,69 +115,27 @@ pub fn get_foreground_window_details() -> Option<(u32, String, String)> {
 }
 
 #[cfg(target_os = "macos")]
-pub fn get_foreground_window_details() -> Option<(u32, String, String)> {
-    // If the screen is locked, the WindowServer / GUI session is detached.
-    // Querying System Events while locked can hang indefinitely.
-    if crate::tracker::session::poll_is_locked() {
-        return None;
-    }
-
+fn run_cmd_timeout(program: &str, args: &[&str], timeout_ms: u64) -> Option<(String, String, bool)> {
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
-    // Also queries active tab URL on macOS Chrome / Brave / Safari when available
-    let apple_script = r#"tell application "System Events"
-        set frontApp to first application process whose frontmost is true
-        set appName to name of frontApp
-        set winTitle to ""
-        try
-            tell frontApp to set winTitle to name of front window
-        end try
-    end tell
-    set activeUrl to ""
-    if appName is "Google Chrome" then
-        try
-            tell application "Google Chrome" to set activeUrl to URL of active tab of front window
-        end try
-    else if appName is "Safari" then
-        try
-            tell application "Safari" to set activeUrl to URL of front document
-        end try
-    else if appName is "Brave Browser" then
-        try
-            tell application "Brave Browser" to set activeUrl to URL of active tab of front window
-        end try
-    else if appName is "Microsoft Edge" then
-        try
-            tell application "Microsoft Edge" to set activeUrl to URL of active tab of front window
-        end try
-    end if
-    if activeUrl is not "" then
-        return appName & ":::" & winTitle & " [URL:" & activeUrl & "]"
-    end if
-    return appName & ":::" & winTitle"#;
-
-    let mut child = Command::new("osascript")
-        .args(["-e", apple_script])
+    let mut child = Command::new(program)
+        .args(args)
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .ok()?;
 
     let start = Instant::now();
-    let timeout = Duration::from_millis(1500);
+    let timeout = Duration::from_millis(timeout_ms);
 
     loop {
         match child.try_wait() {
-            Ok(Some(_status)) => {
+            Ok(Some(_)) => {
                 let output = child.wait_with_output().ok()?;
-                let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                if let Some((app, title)) = text.split_once(":::") {
-                    return Some((0, app.trim().to_lowercase(), title.trim().to_string()));
-                } else if !text.is_empty() {
-                    return Some((0, text.to_lowercase(), String::new()));
-                }
-                return None;
+                let out = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                return Some((out, err, output.status.success()));
             }
             Ok(None) => {
                 if start.elapsed() >= timeout {
@@ -141,14 +143,117 @@ pub fn get_foreground_window_details() -> Option<(u32, String, String)> {
                     let _ = child.wait();
                     return None;
                 }
-                std::thread::sleep(Duration::from_millis(40));
+                std::thread::sleep(Duration::from_millis(25));
             }
             Err(_) => {
                 let _ = child.kill();
+                let _ = child.wait();
                 return None;
             }
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_front_app_via_lsappinfo() -> Option<String> {
+    let (asn_raw, _, ok) = run_cmd_timeout("/usr/bin/lsappinfo", &["front"], 400)?;
+    if !ok || asn_raw.is_empty() || asn_raw == "-" {
+        return None;
+    }
+    let (info_raw, _, ok2) =
+        run_cmd_timeout("/usr/bin/lsappinfo", &["info", "-only", "name", &asn_raw], 400)?;
+    if !ok2 || info_raw.is_empty() {
+        return None;
+    }
+    if let Some((_, rhs)) = info_raw.split_once('=') {
+        let cleaned = rhs.trim().trim_matches('"').trim().to_lowercase();
+        if !cleaned.is_empty() {
+            return Some(cleaned);
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn macos_browser_active_tab(app_lower: &str) -> Option<String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static BACKOFF_UNTIL_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    if now < BACKOFF_UNTIL_EPOCH.load(Ordering::Relaxed) {
+        return None;
+    }
+
+    let script = match app_lower {
+        "google chrome" | "chrome" => Some(
+            r#"tell application "Google Chrome" to if (count of windows) > 0 then return (title of active tab of front window) & " [URL:" & (URL of active tab of front window) & "]""#,
+        ),
+        "brave browser" | "brave" => Some(
+            r#"tell application "Brave Browser" to if (count of windows) > 0 then return (title of active tab of front window) & " [URL:" & (URL of active tab of front window) & "]""#,
+        ),
+        "microsoft edge" | "msedge" | "edge" => Some(
+            r#"tell application "Microsoft Edge" to if (count of windows) > 0 then return (title of active tab of front window) & " [URL:" & (URL of active tab of front window) & "]""#,
+        ),
+        "arc" => Some(
+            r#"tell application "Arc" to if (count of windows) > 0 then return (title of active tab of front window) & " [URL:" & (URL of active tab of front window) & "]""#,
+        ),
+        "safari" => Some(
+            r#"tell application "Safari" to if (count of windows) > 0 then return (name of current tab of front window) & " [URL:" & (URL of current tab of front window) & "]""#,
+        ),
+        _ => None,
+    }?;
+
+    let (out, err, ok) = run_cmd_timeout("/usr/bin/osascript", &["-e", script], 500)?;
+    if !ok {
+        if err.contains("-1743") || err.to_lowercase().contains("not authorized") {
+            BACKOFF_UNTIL_EPOCH.store(now + 600, Ordering::Relaxed);
+        }
+        return None;
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn get_foreground_window_details() -> Option<(u32, String, String)> {
+    if crate::tracker::session::poll_is_locked() {
+        return None;
+    }
+
+    // 1. Native CoreGraphics + NSWorkspace via xcap (fast, zero AppleEvents TCC).
+    let (pid, mut app_lower, mut win_title) = match front_window_details_via_xcap() {
+        Some(found) => found,
+        None => (0, String::new(), String::new()),
+    };
+
+    // 2. Zero-permission LaunchServices fallback (`lsappinfo`) when no window is open.
+    if app_lower.is_empty() {
+        if let Some(ls_app) = macos_front_app_via_lsappinfo() {
+            app_lower = ls_app;
+        }
+    }
+
+    if app_lower.is_empty() {
+        return None;
+    }
+
+    // 3. Direct browser active-tab URL enrichment when permitted.
+    if matches!(
+        app_lower.as_str(),
+        "google chrome" | "chrome" | "brave browser" | "brave" | "microsoft edge" | "msedge" | "edge" | "arc" | "safari"
+    ) {
+        if let Some(tab_info) = macos_browser_active_tab(&app_lower) {
+            win_title = tab_info;
+        }
+    }
+
+    Some((pid, app_lower, win_title))
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
@@ -180,29 +285,68 @@ pub fn extract_domain_from_browser_title(title: &str) -> Option<String> {
     }
 
     let lower = t.to_lowercase();
-    if lower.contains("youtube") { return Some("youtube.com".to_string()); }
-    if lower.contains("figma") { return Some("figma.com".to_string()); }
-    if lower.contains("github") { return Some("github.com".to_string()); }
-    if lower.contains("gitlab") { return Some("gitlab.com".to_string()); }
-    if lower.contains("jira") || lower.contains("atlassian") { return Some("atlassian.net".to_string()); }
-    if lower.contains("chatgpt") || lower.contains("openai") { return Some("chatgpt.com".to_string()); }
-    if lower.contains("claude") { return Some("claude.ai".to_string()); }
-    if lower.contains("google meet") || lower.contains("meet.google") { return Some("meet.google.com".to_string()); }
-    if lower.contains("google docs") { return Some("docs.google.com".to_string()); }
-    if lower.contains("google sheets") { return Some("sheets.google.com".to_string()); }
-    if lower.contains("google slides") { return Some("slides.google.com".to_string()); }
-    if lower.contains("google drive") { return Some("drive.google.com".to_string()); }
-    if lower.contains("gmail") || lower.contains("mail.google") { return Some("mail.google.com".to_string()); }
-    if lower.contains("notion") { return Some("notion.so".to_string()); }
-    if lower.contains("canva") { return Some("canva.com".to_string()); }
-    if lower.contains("stack overflow") { return Some("stackoverflow.com".to_string()); }
-    if lower.contains("linkedin") { return Some("linkedin.com".to_string()); }
-    if lower.contains("whatsapp") { return Some("web.whatsapp.com".to_string()); }
-    if lower.contains("netflix") { return Some("netflix.com".to_string()); }
-    if lower.contains("reddit") { return Some("reddit.com".to_string()); }
-    if lower.contains("twitter") || lower.contains("x.com") { return Some("x.com".to_string()); }
-    if lower.contains("facebook") { return Some("facebook.com".to_string()); }
-    if lower.contains("instagram") { return Some("instagram.com".to_string()); }
+    let known_sites: &[(&[&str], &str)] = &[
+        (&["fwtracker", "office tracker"], "fwtracker.tech"),
+        (&["gmail", "mail.google"], "mail.google.com"),
+        (&["google calendar", "calendar.google"], "calendar.google.com"),
+        (&["google meet", "meet.google"], "meet.google.com"),
+        (&["google docs", "docs.google"], "docs.google.com"),
+        (&["google sheets", "sheets.google"], "sheets.google.com"),
+        (&["google slides", "slides.google"], "slides.google.com"),
+        (&["google drive", "drive.google"], "drive.google.com"),
+        (&["google forms", "forms.google"], "forms.google.com"),
+        (&["gemini"], "gemini.google.com"),
+        (&["youtube"], "youtube.com"),
+        (&["outlook"], "outlook.office.com"),
+        (&["microsoft teams", "teams.microsoft"], "teams.microsoft.com"),
+        (&["sharepoint"], "sharepoint.com"),
+        (&["onedrive"], "onedrive.live.com"),
+        (&["slack"], "app.slack.com"),
+        (&["whatsapp"], "web.whatsapp.com"),
+        (&["chatgpt", "openai"], "chatgpt.com"),
+        (&["claude"], "claude.ai"),
+        (&["perplexity"], "perplexity.ai"),
+        (&["deepseek"], "chat.deepseek.com"),
+        (&["github"], "github.com"),
+        (&["gitlab"], "gitlab.com"),
+        (&["figma"], "figma.com"),
+        (&["canva"], "canva.com"),
+        (&["notion"], "notion.so"),
+        (&["jira", "confluence", "atlassian", "trello"], "atlassian.net"),
+        (&["asana"], "asana.com"),
+        (&["monday.com", "monday -"], "monday.com"),
+        (&["clickup"], "clickup.com"),
+        (&["linear"], "linear.app"),
+        (&["salesforce", "lightning experience"], "salesforce.com"),
+        (&["hubspot"], "hubspot.com"),
+        (&["meta business suite", "business suite", "ads manager"], "business.facebook.com"),
+        (&["facebook"], "facebook.com"),
+        (&["instagram"], "instagram.com"),
+        (&["linkedin"], "linkedin.com"),
+        (&["twitter", " / x", "x.com"], "x.com"),
+        (&["reddit"], "reddit.com"),
+        (&["stack overflow", "stackoverflow"], "stackoverflow.com"),
+        (&["stripe"], "stripe.com"),
+        (&["paypal"], "paypal.com"),
+        (&["donorbox"], "donorbox.org"),
+        (&["justgiving"], "justgiving.com"),
+        (&["launchgood"], "launchgood.com"),
+        (&["mailchimp"], "mailchimp.com"),
+        (&["wordpress"], "wordpress.com"),
+        (&["vercel"], "vercel.com"),
+        (&["supabase"], "supabase.com"),
+        (&["cloudflare"], "cloudflare.com"),
+        (&["dropbox"], "dropbox.com"),
+        (&["zoom"], "zoom.us"),
+        (&["netflix"], "netflix.com"),
+        (&["- google search", "google search"], "google.com"),
+        (&["- bing"], "bing.com"),
+    ];
+    for (keywords, domain) in known_sites {
+        if keywords.iter().any(|kw| lower.contains(kw)) {
+            return Some((*domain).to_string());
+        }
+    }
 
     // Check if any dash-separated segment in the title is itself an explicit domain (e.g. "fwtracker.tech")
     for part in t.split(" - ") {
@@ -247,8 +391,10 @@ pub fn parse_active_application(proc_name: &str, title: &str) -> String {
         "microsoft edge",
         "edge",
         "firefox",
+        "mozilla firefox",
         "brave",
         "brave browser",
+        "arc",
         "opera",
         "vivaldi",
         "safari",
@@ -260,10 +406,12 @@ pub fn parse_active_application(proc_name: &str, title: &str) -> String {
             "Chrome"
         } else if p_clean.contains("edge") {
             "Edge"
-        } else if p_clean == "firefox" {
+        } else if p_clean.contains("firefox") {
             "Firefox"
         } else if p_clean.contains("brave") {
             "Brave"
+        } else if p_clean == "arc" {
+            "Arc"
         } else if p_clean == "safari" {
             "Safari"
         } else {
@@ -296,29 +444,42 @@ pub fn parse_active_application(proc_name: &str, title: &str) -> String {
 
     match p_clean {
         "antigravity ide" | "antigravity" => "Antigravity IDE".to_string(),
-        "code" => "VS Code".to_string(),
+        "code" | "visual studio code" => "VS Code".to_string(),
         "cursor" => "Cursor Editor".to_string(),
         "webstorm64" | "webstorm" => "WebStorm".to_string(),
-        "idea64" | "idea" => "IntelliJ IDEA".to_string(),
+        "idea64" | "idea" | "intellij idea" => "IntelliJ IDEA".to_string(),
         "pycharm64" | "pycharm" => "PyCharm".to_string(),
+        "xcode" => "Xcode".to_string(),
         "slack" => "Slack".to_string(),
-        "teams" | "ms-teams" => "Microsoft Teams".to_string(),
-        "zoom" => "Zoom Meetings".to_string(),
-        "excel" => "Microsoft Excel".to_string(),
-        "winword" => "Microsoft Word".to_string(),
-        "powerpnt" => "Microsoft PowerPoint".to_string(),
-        "outlook" => "Microsoft Outlook".to_string(),
-        "onenote" => "OneNote".to_string(),
+        "teams" | "ms-teams" | "microsoft teams" => "Microsoft Teams".to_string(),
+        "zoom" | "zoom.us" => "Zoom Meetings".to_string(),
+        "whatsapp" | "whatsapp.root" => "WhatsApp".to_string(),
+        "excel" | "microsoft excel" => "Microsoft Excel".to_string(),
+        "winword" | "microsoft word" => "Microsoft Word".to_string(),
+        "powerpnt" | "microsoft powerpoint" => "Microsoft PowerPoint".to_string(),
+        "outlook" | "microsoft outlook" => "Microsoft Outlook".to_string(),
+        "onenote" | "microsoft onenote" => "OneNote".to_string(),
         "notepad" => "Notepad".to_string(),
         "notepad++" => "Notepad++".to_string(),
+        "notes" => "Apple Notes".to_string(),
+        "preview" => "Preview".to_string(),
+        "mail" => "Apple Mail".to_string(),
+        "calendar" => "Apple Calendar".to_string(),
+        "messages" => "Messages".to_string(),
+        "finder" => "Finder".to_string(),
         "spotify" => "Spotify".to_string(),
         "discord" => "Discord".to_string(),
         "postman" => "Postman".to_string(),
         "dbeaver" => "DBeaver".to_string(),
+        "figma" => "Figma".to_string(),
+        "canva" => "Canva".to_string(),
+        "notion" => "Notion".to_string(),
         "terminal" | "windowsterminal" => "Windows Terminal".to_string(),
-        "powershell" => "PowerShell".to_string(),
+        "iterm2" | "iterm" => "iTerm2".to_string(),
+        "powershell" | "pwsh" => "PowerShell".to_string(),
         "cmd" => "Command Prompt".to_string(),
         "explorer" => "File Explorer".to_string(),
+        "worksync" | "office-tracker-desktop" => "WorkSync".to_string(),
         other => {
             if other.is_empty() || other == "unknown" {
                 "Desktop Active".to_string()
@@ -342,9 +503,12 @@ pub fn inspect_and_track_anomaly(approved_csv: &str) -> Option<(String, u64)> {
     }
 
     // Standard baseline system processes that are always allowed
-    let is_approved = proc.contains("explorer.exe")
+    let is_approved = proc.contains("explorer")
+        || proc.contains("finder")
         || proc.contains("officetracker")
-        || proc.contains("taskmgr.exe")
+        || proc.contains("office-tracker")
+        || proc.contains("worksync")
+        || proc.contains("taskmgr")
         || approved_csv
             .split(',')
             .any(|item| item.trim().eq_ignore_ascii_case(&proc));

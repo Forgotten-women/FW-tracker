@@ -573,21 +573,19 @@ export function EmployeeDetailDrawer({ employee, onClose, onOpenPairing, onRefre
   const isWebsiteApp = (app: AppUsageItem) => {
     if (app.category === 'WEBSITE') return true;
     if (app.category === 'APPLICATION') return false;
-    const lower = (app.appName || '').toLowerCase();
+    const lower = (app.appName || '').toLowerCase().trim();
+    if (lower === 'whatsapp' || lower === 'whatsapp.root' || lower === 'worksync' || lower === 'desktop active') {
+      return false;
+    }
+    if (/\((chrome|edge|firefox|safari|brave|arc|opera|vivaldi|browser)\)/i.test(lower)) {
+      return true;
+    }
     return (
-      lower.includes('.com') ||
-      lower.includes('.org') ||
-      lower.includes('.net') ||
-      lower.includes('.io') ||
-      lower.includes('.app') ||
-      lower.includes('.dev') ||
-      lower.includes('.ai') ||
-      lower.includes('.co') ||
-      lower.includes('.gov') ||
-      lower.includes('youtube') ||
-      lower.includes('github') ||
-      lower.includes('whatsapp') ||
-      lower.includes('localhost')
+      /\.(com|org|net|io|app|co|uk|pk|ai|dev|tech|edu|gov|me|gg|tv|us|ca|au|de|fr|in|xyz|info|biz|cloud|so|sh|ly)(\b|\/|\s|$)/i.test(lower) ||
+      lower.includes('web browsing') ||
+      lower.startsWith('http://') ||
+      lower.startsWith('https://') ||
+      lower.startsWith('localhost')
     );
   };
 

@@ -1,8 +1,8 @@
 #!/bin/bash
 # Office Tracker - macOS Active Window & Application Detection
-# Queries System Events via osascript for the frontmost application process and window title.
+# Queries System Events via osascript and falls back to LaunchServices lsappinfo (zero TCC needed).
 
-osascript 2>/dev/null <<'EOF'
+RESULT=$(osascript 2>/dev/null <<'EOF'
 global frontApp, frontAppName, windowTitle
 set windowTitle to ""
 try
@@ -17,6 +17,23 @@ try
   end tell
   return "{\"process\":\"" & frontAppName & "\",\"title\":\"" & windowTitle & "\"}"
 on error
-  return "{\"process\":\"unknown\",\"title\":\"\"}"
+  return ""
 end try
 EOF
+)
+
+if [ -n "$RESULT" ]; then
+  echo "$RESULT"
+  exit 0
+fi
+
+ASN=$(/usr/bin/lsappinfo front 2>/dev/null)
+if [ -n "$ASN" ] && [ "$ASN" != "-" ]; then
+  APP_NAME=$(/usr/bin/lsappinfo info -only name "$ASN" 2>/dev/null | sed -n 's/.*"LSDisplayName"="\([^"]*\)".*/\1/p')
+  if [ -n "$APP_NAME" ]; then
+    echo "{\"process\":\"$APP_NAME\",\"title\":\"\"}"
+    exit 0
+  fi
+fi
+
+echo "{\"process\":\"unknown\",\"title\":\"\"}"

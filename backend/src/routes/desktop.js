@@ -147,11 +147,21 @@ function sanitizeDomainName(raw) {
  * Extracts `{ domain, browser }` from formatted labels like "github.com (Chrome)".
  */
 function extractDomainFromAppLabel(appLabel) {
-  const m = /^([^\s()]+)\s+\((Chrome|Edge|Firefox|Brave|Safari|Opera|Vivaldi|Browser)\)$/i.exec(String(appLabel || '').trim());
+  const m = /^([^\s()]+)\s+\((Chrome|Edge|Firefox|Brave|Safari|Arc|Opera|Vivaldi|Browser)\)$/i.exec(String(appLabel || '').trim());
   if (!m) return null;
   const domain = sanitizeDomainName(m[1]);
   if (!domain) return null;
   return { domain, browser: m[2] };
+}
+
+function normalizeIncomingAppName(rawName) {
+  const trimmed = String(rawName || '').trim();
+  const lower = trimmed.toLowerCase();
+  if (lower === 'whatsapp.root' || lower === 'whatsapp.exe') return 'WhatsApp';
+  if (lower === 'worksync' || lower === 'worksync.exe' || lower === 'office-tracker-desktop' || lower === 'office-tracker-desktop.exe') {
+    return 'WorkSync';
+  }
+  return trimmed;
 }
 
 const selectClockOut = db.prepare(`
@@ -898,17 +908,21 @@ router.post('/heartbeat', requireDevice, async (req, res) => {
     const appBreakdown = req.body?.appBreakdown;
     let hasBreakdownEntries = false;
     if (appBreakdown && typeof appBreakdown === 'object') {
+      const merged = new Map();
       for (const [name, secs] of Object.entries(appBreakdown)) {
-        const trimmed = String(name || '').trim();
+        const trimmed = normalizeIncomingAppName(name);
         const s = parseInt(secs, 10) || 0;
         if (trimmed && trimmed !== 'unknown.exe' && s > 0) {
-          entries.push({ name: trimmed, seconds: s });
+          merged.set(trimmed, (merged.get(trimmed) || 0) + s);
           hasBreakdownEntries = true;
         }
       }
+      for (const [name, seconds] of merged.entries()) {
+        entries.push({ name, seconds });
+      }
     }
     if (!hasBreakdownEntries) {
-      const singleApp = String(req.body?.currentApp || '').trim();
+      const singleApp = normalizeIncomingAppName(req.body?.currentApp);
       if (singleApp && singleApp !== 'unknown.exe') {
         entries.push({ name: singleApp, seconds: effectiveActive || 60 });
       } else if (effectiveActive > 0) {

@@ -810,9 +810,22 @@ router.post('/workstations/:deviceId/stop-stream', async (req, res) => {
   }
 });
 
+function normalizeAppName(name) {
+  const trimmed = String(name || '').trim();
+  const lower = trimmed.toLowerCase();
+  if (lower === 'whatsapp.root' || lower === 'whatsapp.exe') return 'WhatsApp';
+  if (lower === 'worksync' || lower === 'worksync.exe' || lower === 'office-tracker-desktop' || lower === 'office-tracker-desktop.exe') {
+    return 'WorkSync';
+  }
+  return trimmed;
+}
+
 function categorizeApp(name) {
-  const n = String(name || '').toLowerCase().trim();
-  const isWeb = n.includes('.com') || n.includes('.org') || n.includes('.net') || n.includes('.io') || n.includes('.app') || n.includes('.co') || n.includes('.ai') || n.includes('.dev') || n.includes('(chrome)') || n.includes('(edge)') || n.includes('(firefox)') || n.includes('(browser)') || n.includes('(safari)') || n.includes('web browsing') || n.includes('http');
+  const n = normalizeAppName(name).toLowerCase();
+  if (n === 'whatsapp' || n === 'worksync' || n === 'desktop active') return 'APPLICATION';
+  const hasBrowserTag = /\((chrome|edge|firefox|safari|brave|arc|opera|vivaldi|browser)\)/i.test(n);
+  const hasDomainTld = /\.(com|org|net|io|app|co|uk|pk|ai|dev|tech|edu|gov|me|gg|tv|us|ca|au|de|fr|in|xyz|info|biz|cloud|so|sh|ly)(\b|\/|\s|$)/i.test(n);
+  const isWeb = hasBrowserTag || hasDomainTld || n.includes('web browsing') || n.startsWith('http://') || n.startsWith('https://') || n.startsWith('localhost');
   return isWeb ? 'WEBSITE' : 'APPLICATION';
 }
 
@@ -859,10 +872,24 @@ router.get('/app-usage', async (req, res) => {
     domainRows = [];
   }
 
+  const mergedAppMap = new Map();
+  for (const r of rows) {
+    const cleanName = normalizeAppName(r.app_name);
+    const key = `${r.employee_id}|${r.device_id}|${cleanName}`;
+    const prev = mergedAppMap.get(key);
+    if (prev) {
+      prev.active_seconds += Number(r.active_seconds) || 0;
+      prev.last_used_at = Math.max(Number(prev.last_used_at) || 0, Number(r.last_used_at) || 0);
+    } else {
+      mergedAppMap.set(key, { ...r, app_name: cleanName, active_seconds: Number(r.active_seconds) || 0 });
+    }
+  }
+  const normalizedRows = Array.from(mergedAppMap.values()).sort((a, b) => b.active_seconds - a.active_seconds);
+
   res.json({
     status: 'SUCCESS',
     dateKey,
-    appUsage: rows.map(r => ({
+    appUsage: normalizedRows.map(r => ({
       id: r.id,
       employeeId: r.employee_id,
       employeeName: r.employee_name,
@@ -957,8 +984,9 @@ router.get('/employees/:id/app-backlog', async (req, res) => {
 
   for (const r of rows) {
     const s = Number(r.active_seconds) || 0;
+    const cleanName = normalizeAppName(r.app_name);
     totalActiveSeconds += s;
-    appTotals.set(r.app_name, (appTotals.get(r.app_name) || 0) + s);
+    appTotals.set(cleanName, (appTotals.get(cleanName) || 0) + s);
 
     if (!dailyMap.has(r.session_date)) {
       dailyMap.set(r.session_date, {
@@ -972,12 +1000,18 @@ router.get('/employees/:id/app-backlog', async (req, res) => {
     const day = dailyMap.get(r.session_date);
     day.totalSeconds += s;
     day.totalMinutes = Math.round(day.totalSeconds / 60);
-    day.apps.push({
-      appName: r.app_name,
-      activeSeconds: s,
-      activeMinutes: Math.round(s / 60),
-      lastUsedAt: T.displayTime(r.last_used_at),
-    });
+    const existingDayApp = day.apps.find(a => a.appName === cleanName);
+    if (existingDayApp) {
+      existingDayApp.activeSeconds += s;
+      existingDayApp.activeMinutes = Math.round(existingDayApp.activeSeconds / 60);
+    } else {
+      day.apps.push({
+        appName: cleanName,
+        activeSeconds: s,
+        activeMinutes: Math.round(s / 60),
+        lastUsedAt: T.displayTime(r.last_used_at),
+      });
+    }
   }
 
   let totalDomainSeconds = 0;

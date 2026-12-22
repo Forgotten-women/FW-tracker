@@ -142,10 +142,10 @@ pub fn get_fresh_extension_domain(foreground_proc: &str) -> Option<(String, Stri
     let p_clean = p.trim_end_matches(".exe");
     let is_chromium_or_browser = [
         "chrome", "google chrome", "msedge", "microsoft edge", "edge", "brave", "brave browser",
-        "opera", "vivaldi",
+        "opera", "vivaldi", "arc",
     ]
     .iter()
-    .any(|b| p_clean == *b || p_clean.contains(b));
+    .any(|b| p_clean == *b || (*b != "arc" && p_clean.contains(b)));
 
     if !is_chromium_or_browser {
         return None;
