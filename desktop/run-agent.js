@@ -861,6 +861,7 @@ function startMiniAppServer(port = MINI_APP_PORT) {
     if (cleanPath.endsWith('.css')) contentType = 'text/css';
     if (cleanPath.endsWith('.js')) contentType = 'application/javascript';
     if (cleanPath.endsWith('.png')) contentType = 'image/png';
+    if (cleanPath.endsWith('.woff2')) contentType = 'font/woff2';
     if (cleanPath.endsWith('.json')) contentType = 'application/json';
 
     try {
