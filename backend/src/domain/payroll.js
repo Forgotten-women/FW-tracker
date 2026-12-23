@@ -194,7 +194,21 @@ async function setSalary({ employeeId, amount, effectiveFrom, reason, actor, cur
     });
   });
 
-  invalidatePayrollCache(employeeId);
+  try {
+    const openPeriods = await db.prepare(
+      "SELECT * FROM payroll_periods WHERE status IN ('OPEN', 'IN_REVIEW')"
+    ).all();
+    for (const p of openPeriods) {
+      const b = await periodBasis(p, employeeId);
+      if (!b.blocked && b.inPeriod && b.salary) {
+        await syncProposedDayDeductionsFor(p, employeeId, b.salary);
+      }
+    }
+  } catch (err) {
+    console.error('[payroll] syncProposedDayDeductionsFor after setSalary failed:', err.message);
+  }
+
+  invalidatePayrollCache();
 
   return await salaryAt(employeeId, effectiveFrom);
 }
@@ -1032,6 +1046,47 @@ const selectProcessingFeeLine = db.prepare(
  * is still PROPOSED (the salary or the pro-rating may have changed). A line
  * HR has already decided is never touched. Returns the line's id or null.
  */
+/**
+ * Refreshes any undecided (PROPOSED), system-calculated day-based deductions
+ * in an OPEN or IN_REVIEW period when an employee's salary/daily rate changes
+ * after the deduction row was originally proposed. Never touches manual lines
+ * (source_reference IS NULL) or decided/final rows.
+ */
+async function syncProposedDayDeductionsFor(period, employeeId, salary) {
+  if (!period || isFinal(period.status) || !salary || !Number.isFinite(salary.dailyPrecise)) {
+    return 0;
+  }
+  const rows = await db.prepare(`
+    SELECT id, calculated_days, calculated_amount
+    FROM payroll_adjustments
+    WHERE period_id = ?
+      AND employee_id = ?
+      AND status = 'PROPOSED'
+      AND source_reference IS NOT NULL
+      AND calculated_days > 0
+      AND adjustment_type IN (?, ?, ?, ?)
+  `).all(
+    period.id,
+    employeeId,
+    UNPAID_LEAVE_DEDUCTION,
+    UNAUTHORISED_ABSENCE_UNPAID,
+    ATTENDANCE_DEFICIT_DAY,
+    ATTENDANCE_PENALTY_PAY,
+  );
+
+  let updated = 0;
+  for (const r of rows) {
+    const expected = -money(salary.dailyPrecise * Number(r.calculated_days));
+    if (Math.abs(Number(r.calculated_amount) - expected) >= 0.01) {
+      await db.prepare(
+        "UPDATE payroll_adjustments SET calculated_amount = ? WHERE id = ? AND status = 'PROPOSED'"
+      ).run(expected, r.id);
+      updated++;
+    }
+  }
+  return updated;
+}
+
 async function syncProcessingFeeFor(period, employeeId, basis) {
   // Processing fee is an organizational cost displayed to HR only.
   // It is never deducted from or added to an employee's salary or invoice.
@@ -1472,6 +1527,7 @@ async function generatePeriodDeductions({ periodId, actor, employeeIds = null })
       // The processing fee, from this employee's gross (added for anyone who
       // joined after the period was created; refreshed while undecided).
       await syncProcessingFeeFor(period, e.id, basis);
+      await syncProposedDayDeductionsFor(period, e.id, salary);
 
       // Attendance deficit: one row per deficit settlement HR marked (partly) unpaid.
       const deficit = await deficitComponent({ employeeId: e.id, periodId, windowEnd });
