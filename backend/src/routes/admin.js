@@ -99,6 +99,8 @@ router.get('/employees', async (req, res) => {
     ) sh ON TRUE
     ORDER BY e.active DESC, e.name
   `).all();
+  // Salary is shown only to accounts holding the Payroll tab (or the legacy key).
+  const seesSalary = !req.dashboardAuthorized || req.auth.permissions.has('employee.salary.read');
   res.json({
     status: 'SUCCESS',
     employees: rows.map(r => ({
@@ -113,9 +115,9 @@ router.get('/employees', async (req, res) => {
       finalEmploymentDate: r.final_employment_date || null,
       formerPending: Number(r.former_pending) === 1,
       deviceCount: r.device_count,
-      baseSalary: r.base_salary !== null && r.base_salary !== undefined ? Number(r.base_salary) : null,
-      currency: r.salary_currency || null,
-      dailyRate: r.salary_daily_rate !== null && r.salary_daily_rate !== undefined ? Number(r.salary_daily_rate) : null,
+      baseSalary: !seesSalary ? null : (r.base_salary !== null && r.base_salary !== undefined ? Number(r.base_salary) : null),
+      currency: !seesSalary ? null : (r.salary_currency || null),
+      dailyRate: !seesSalary ? null : (r.salary_daily_rate !== null && r.salary_daily_rate !== undefined ? Number(r.salary_daily_rate) : null),
       startDate: r.employment_start_date || null,
       appTrackingEnabled: r.app_tracking_enabled !== 0,
       createdAt: T.displayTime(r.created_at),
@@ -180,11 +182,11 @@ router.post('/employees', async (req, res) => {
         currency: currency || 'PKR',
         effectiveFrom: startDate || T.dateKey(),
         reason: reason || 'Initial base salary on onboarding',
-        actor: 'admin',
+        actor: (req.auth && req.auth.actor) || 'admin',
       });
     }
 
-    await audit({ actor: 'admin', action: 'EMPLOYEE_CREATED', targetType: 'employee', targetId: id, after: employee });
+    await audit({ actor: (req.auth && req.auth.actor) || 'admin', action: 'EMPLOYEE_CREATED', targetType: 'employee', targetId: id, after: employee });
   });
 
   if (startDate) {
@@ -232,7 +234,7 @@ router.patch('/employees/:id', async (req, res) => {
     }
 
     await audit({
-      actor: 'admin', action: 'EMPLOYEE_UPDATED', targetType: 'employee', targetId: req.params.id,
+      actor: (req.auth && req.auth.actor) || 'admin', action: 'EMPLOYEE_UPDATED', targetType: 'employee', targetId: req.params.id,
       before: { name: before.name, role: before.role, active: !!before.active, workEmail: before.work_email },
       after: { name, role, active: !!active, workEmail },
     });
@@ -256,7 +258,7 @@ router.patch('/employees/:id/app-tracking', async (req, res) => {
     .run(enabled, T.now(), req.params.id);
 
   await audit({
-    actor: 'admin', action: 'EMPLOYEE_APP_TRACKING_TOGGLED', targetType: 'employee', targetId: req.params.id,
+    actor: (req.auth && req.auth.actor) || 'admin', action: 'EMPLOYEE_APP_TRACKING_TOGGLED', targetType: 'employee', targetId: req.params.id,
     before: { appTrackingEnabled: before.app_tracking_enabled !== 0 },
     after: { appTrackingEnabled: enabled === 1 },
   });
@@ -300,7 +302,7 @@ router.patch('/employees/:id/employment', async (req, res) => {
       `).run(cleanStartDate, cleanStartDate, reason, earliestRecord.id);
 
       await audit({
-        actor: 'admin',
+        actor: (req.auth && req.auth.actor) || 'admin',
         action: 'START_DATE_UPDATED',
         targetType: 'employee',
         targetId: employeeId,
@@ -316,7 +318,7 @@ router.patch('/employees/:id/employment', async (req, res) => {
       `).run(recId, employeeId, employee.role || 'Team Member', 'Full-time', cleanStartDate, cleanStartDate, nowMs, 'admin', reason);
 
       await audit({
-        actor: 'admin',
+        actor: (req.auth && req.auth.actor) || 'admin',
         action: 'START_DATE_UPDATED',
         targetType: 'employee',
         targetId: employeeId,
@@ -373,7 +375,7 @@ router.post('/employees/:id/status', async (req, res) => {
       finalEmploymentDate: req.body?.finalEmploymentDate || null,
       reason: req.body?.reason,
       approvedBy: req.body?.approvedBy || null,
-      actor: 'admin',
+      actor: (req.auth && req.auth.actor) || 'admin',
     });
     res.json({ status: 'SUCCESS', ...result });
   } catch (err) {
@@ -405,7 +407,7 @@ router.post('/employees/:id/unpair-devices', async (req, res) => {
   try {
     const result = await people.unpairEmployeeDevices({
       employeeId: req.params.id,
-      actor: 'admin',
+      actor: (req.auth && req.auth.actor) || 'admin',
     });
     res.json({ status: 'SUCCESS', ...result });
   } catch (err) {
@@ -430,7 +432,7 @@ router.post('/employees/:id/enrollment-code', async (req, res) => {
       .run(hash, employee.id, nowMs, expiresAt);
     // The code itself is never written to the audit log - only the fact one
     // was issued. Only its hash is stored.
-    await audit({ actor: 'admin', action: 'ENROLLMENT_CODE_ISSUED', targetType: 'employee', targetId: employee.id });
+    await audit({ actor: (req.auth && req.auth.actor) || 'admin', action: 'ENROLLMENT_CODE_ISSUED', targetType: 'employee', targetId: employee.id });
   });
 
   res.status(201).json({
@@ -1138,7 +1140,7 @@ router.delete('/devices/:id', async (req, res) => {
     // attendance for someone who has handed their phone back.
     await bindings.revokeForDevice(req.params.id, 'Device revoked by administrator');
     await audit({
-      actor: 'admin', action: 'DEVICE_REVOKED', targetType: 'device', targetId: req.params.id,
+      actor: (req.auth && req.auth.actor) || 'admin', action: 'DEVICE_REVOKED', targetType: 'device', targetId: req.params.id,
       before: { employeeId: device.employee_id, model: device.model },
     });
   });
@@ -1181,7 +1183,7 @@ router.post('/attendance/:employeeId/:dateKey/adjust', async (req, res) => {
         adjustment_note    = excluded.adjustment_note
     `).run(employeeId, dateKey, Math.round(minutes), note, nowMs);
     await audit({
-      actor: 'admin', action: 'ATTENDANCE_ADJUSTED',
+      actor: (req.auth && req.auth.actor) || 'admin', action: 'ATTENDANCE_ADJUSTED',
       targetType: 'attendance', targetId: `${employeeId}/${dateKey}`,
       before: { totalMinutes: before.totalMinutes, adjustmentMinutes: before.adjustmentMinutes },
       after: { adjustmentMinutes: Math.round(minutes) },
@@ -1238,7 +1240,7 @@ router.get('/export', async (req, res) => {
     ].join(','));
   }
 
-  await audit({ actor: 'admin', action: 'ATTENDANCE_EXPORTED', note: `${from}..${to}, ${rows.length} rows` });
+  await audit({ actor: (req.auth && req.auth.actor) || 'admin', action: 'ATTENDANCE_EXPORTED', note: `${from}..${to}, ${rows.length} rows` });
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="attendance-${from}_${to}.csv"`);
   res.send(lines.join('\n'));
@@ -1264,7 +1266,7 @@ router.post('/archive', async (req, res) => {
     await db.prepare('UPDATE devices SET revoked_at = ? WHERE revoked_at IS NULL').run(nowMs);
     await db.prepare('UPDATE device_tokens SET revoked_at = ? WHERE revoked_at IS NULL').run(nowMs);
     await audit({
-      actor: 'admin', action: 'ARCHIVE_ALL', targetType: 'database',
+      actor: (req.auth && req.auth.actor) || 'admin', action: 'ARCHIVE_ALL', targetType: 'database',
       after: { deactivatedEmployees: affected, backup: backupPath },
       note: 'Attendance history retained',
     });
@@ -1276,7 +1278,7 @@ router.post('/archive', async (req, res) => {
 
 router.post('/backup', async (req, res) => {
   const p = await backup();
-  await audit({ actor: 'admin', action: 'BACKUP_CREATED', note: p });
+  await audit({ actor: (req.auth && req.auth.actor) || 'admin', action: 'BACKUP_CREATED', note: p });
   res.json({ status: 'SUCCESS', backup: p });
 });
 
@@ -1284,7 +1286,7 @@ router.post('/backup', async (req, res) => {
 // the events are the source of truth, the cache is derived.
 router.post('/recompute', async (req, res) => {
   const count = await P.recomputeAll();
-  await audit({ actor: 'admin', action: 'RECOMPUTE_ALL', note: `${count} employee-days` });
+  await audit({ actor: (req.auth && req.auth.actor) || 'admin', action: 'RECOMPUTE_ALL', note: `${count} employee-days` });
   res.json({ status: 'SUCCESS', recomputedDays: count });
 });
 
@@ -1331,7 +1333,7 @@ router.post('/settings', async (req, res) => {
   `).run(String(key).trim(), String(value), nowMs);
 
   await audit({
-    actor: 'admin',
+    actor: (req.auth && req.auth.actor) || 'admin',
     action: 'ORG_SETTING_UPDATED',
     targetType: 'setting',
     targetId: key,

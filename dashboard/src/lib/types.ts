@@ -1997,3 +1997,40 @@ export interface DownloadedFile {
   fileName: string;
   headers: Headers;
 }
+
+// --- accounts and per-tab access --------------------------------------------
+
+export type TabLevel = 'none' | 'view' | 'edit';
+export type AccessProfile = 'super_admin' | 'full_access' | 'restricted';
+
+export interface AccessTab {
+  id: string;
+  label: string;
+}
+
+/** The signed-in account, as returned by /api/auth/login and /api/auth/me. */
+export interface SessionUser {
+  id: string;
+  email: string;
+  displayName: string;
+  employeeId: string | null;
+  roles: string[];
+  tabAccess: Record<string, TabLevel>;
+  canManageAccess: boolean;
+  mustChangePassword: boolean;
+}
+
+/** One account as the access-control screen lists it. */
+export interface AccessAccount {
+  id: string;
+  email: string;
+  displayName: string;
+  employeeId: string | null;
+  active: boolean;
+  profile: AccessProfile;
+  tabs: Record<string, TabLevel>;
+  mustChangePassword: boolean;
+  locked: boolean;
+  lastLoginAt: number | null;
+  createdAt: number;
+}

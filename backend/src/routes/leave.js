@@ -134,7 +134,8 @@ router.get('/monthly-report', requireDevice, async (req, res) => {
   }
 });
 
-router.get('/types', requireDevice, async (req, res) => {
+// Phones (device token) and signed-in dashboard accounts both list leave types.
+router.get('/types', (req, res, next) => (req.dashboardAuthorized ? next() : requireDevice(req, res, next)), async (req, res) => {
   const rows = await db.prepare('SELECT * FROM leave_types WHERE active = 1').all();
   res.json({
     status: 'SUCCESS',
@@ -893,6 +894,7 @@ router.get('/employee/:employeeId/monthly-report',
 
 // Accessible to employees (mobile app) & HR/Admin
 router.get('/bank-holidays', async (req, res, next) => {
+  if (req.dashboardAuthorized) return next();
   const supplied = req.headers['x-admin-key'];
   if (supplied && config.adminApiKey && safeEqual(supplied, config.adminApiKey)) {
     return next();

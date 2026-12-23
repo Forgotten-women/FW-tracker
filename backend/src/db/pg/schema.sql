@@ -833,6 +833,17 @@ CREATE TABLE IF NOT EXISTS user_permission_grants (
   PRIMARY KEY (user_id, permission_id)
 );
 
+CREATE TABLE IF NOT EXISTS user_tab_access (
+  user_id TEXT NOT NULL,
+  tab_id TEXT NOT NULL,
+  level TEXT NOT NULL,
+  updated_at BIGINT NOT NULL,
+  updated_by TEXT,
+  PRIMARY KEY (user_id, tab_id),
+  CHECK (level IN ('view', 'edit'))
+);
+CREATE INDEX IF NOT EXISTS idx_user_tab_access_user ON user_tab_access(user_id);
+
 CREATE TABLE IF NOT EXISTS user_roles (
   user_id TEXT NOT NULL,
   role_id TEXT NOT NULL,
@@ -1310,6 +1321,10 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN
   ALTER TABLE user_permission_grants ADD CONSTRAINT fk_user_permission_grants_user_id
+    FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+  ALTER TABLE user_tab_access ADD CONSTRAINT fk_user_tab_access_user_id
     FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE;
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN

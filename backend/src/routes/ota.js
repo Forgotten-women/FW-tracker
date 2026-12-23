@@ -115,7 +115,7 @@ router.post('/admin/releases', requireAdmin, async (req, res) => {
   try {
     const release = await OTA.recordRelease({
       ...req.body,
-      actor: 'admin',
+      actor: (req.auth && req.auth.actor) || 'admin',
     });
     res.status(201).json({ status: 'SUCCESS', release });
   } catch (err) {
@@ -127,7 +127,7 @@ router.patch('/admin/releases/:id', requireAdmin, async (req, res) => {
   try {
     const updated = await OTA.updateRelease(req.params.id, {
       ...req.body,
-      actor: 'admin',
+      actor: (req.auth && req.auth.actor) || 'admin',
     });
     res.json({ status: 'SUCCESS', release: updated });
   } catch (err) {

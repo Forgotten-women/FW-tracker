@@ -133,6 +133,8 @@ async function requireDevice(req, res, next) {
 
 /** Admin API key, via X-Admin-Key or a bearer token. */
 function requireAdmin(req, res, next) {
+  // A signed-in account that the dashboard gate has already cleared for this path.
+  if (req.dashboardAuthorized) return next();
   if (!config.adminApiKey) {
     return res.status(503).json({
       status: 'ERROR', code: 'ADMIN_NOT_CONFIGURED',
@@ -239,6 +241,8 @@ const rbac = require('../domain/rbac');
  * exist.
  */
 async function requireUser(req, res, next) {
+  // Already authenticated and authorised by the dashboard gate.
+  if (req.dashboardAuthorized && req.auth?.kind === 'user') return next();
   const token = bearer(req) || req.headers['x-session-token'];
   const user = token ? await rbac.resolveSession(token) : null;
 
@@ -330,6 +334,7 @@ async function superAdminPermissions() {
 
 function requireUserOrAdminKey(...needed) {
   return async (req, res, next) => {
+    if (req.dashboardAuthorized) return next();
     const supplied = req.headers['x-admin-key'];
     if (supplied && config.adminApiKey && safeEqual(supplied, config.adminApiKey)) {
       req.auth = {
@@ -347,6 +352,7 @@ function requireUserOrAdminKey(...needed) {
 
 function requireRole(...allowedRoles) {
   return async (req, res, next) => {
+    if (req.dashboardAuthorized) return next();
     const supplied = req.headers['x-admin-key'] || bearer(req);
     if (supplied && config.adminApiKey && safeEqual(supplied, config.adminApiKey)) {
       req.auth = {

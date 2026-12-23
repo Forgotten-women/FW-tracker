@@ -14,6 +14,7 @@
 const crypto = require('crypto');
 const { db, tx, audit } = require('../db');
 const T = require('../util/time');
+const dashAccess = require('./dashboardAccess');
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;      // 12h; spec 27 requires expiry
 const MAX_FAILED_ATTEMPTS = 5;
@@ -152,8 +153,9 @@ const selectManagedEmployees = db.prepare(`
  */
 async function canAccessEmployee(user, employeeId) {
   if (!employeeId) return false;
-  // HR and Super Admin see the whole workforce.
-  if (user.roles.includes('hr') || user.roles.includes('super_admin')) return true;
+  // Dashboard accounts see the whole workforce; WHICH data they may see is
+  // decided per tab (see dashboardAccess.js), not per employee.
+  if (user.roles.some(r => dashAccess.DASHBOARD_ROLES.includes(r))) return true;
   // Anyone may see themselves.
   if (user.employeeId && user.employeeId === employeeId) return true;
   // A manager sees their assigned reports, and only those.
@@ -165,7 +167,7 @@ async function canAccessEmployee(user, employeeId) {
 
 /** The set of employee ids a user may see, for list endpoints. */
 async function accessibleEmployeeIds(user) {
-  if (user.roles.includes('hr') || user.roles.includes('super_admin')) {
+  if (user.roles.some(r => dashAccess.DASHBOARD_ROLES.includes(r))) {
     return (await db.prepare('SELECT id FROM employees').all()).map(r => r.id);
   }
   const ids = new Set();
@@ -277,16 +279,31 @@ async function revokeAllSessions(userId) {
     .run(T.now(), userId)).changes;
 }
 
+const selectTabRows = db.prepare('SELECT tab_id, level FROM user_tab_access WHERE user_id = ?');
+
 async function describeUser(userId) {
   const u = await selectUserById.get(userId);
   if (!u) return null;
+  const roles = await rolesFor(u.id);
+  const tabRows = await selectTabRows.all(u.id);
+  const tabAccess = dashAccess.tabLevelsFor(roles, tabRows);
+  const permissions = await permissionsFor(u.id);
+  // Named permissions follow from the tabs, so a user can never hold a
+  // sensitive one (salary, bank, identity documents) their tabs do not give.
+  // Only for the tab-based roles. The older built-in 'hr' role keeps exactly
+  // the permissions it always had (no settings.write, no user.manage).
+  if (roles.some(r => ['super_admin', 'full_access', 'restricted'].includes(r))) {
+    for (const p of dashAccess.legacyPermissions(tabAccess)) permissions.add(p);
+  }
   return {
     id: u.id,
     email: u.email,
     displayName: u.display_name,
     employeeId: u.employee_id,
-    roles: await rolesFor(u.id),
-    permissions: await permissionsFor(u.id),
+    roles,
+    permissions,
+    tabAccess,
+    canManageAccess: dashAccess.canManageAccess(roles),
     mustChangePassword: !!u.must_change_password,
     mfaEnabled: !!u.mfa_enabled,
   };

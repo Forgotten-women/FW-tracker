@@ -150,6 +150,9 @@ app.get('/api/events', async (req, res) => {
 
 // --- routes ----------------------------------------------------------------
 
+// Per-tab access for account logins (X-Session-Token). Everything else passes through.
+app.use('/api', require('./middleware/dashboardGate').dashboardGate);
+
 app.use('/api/auth', require('./routes/auth'));                 // sign-in and sessions
 app.use('/api/enroll', require('./routes/enroll'));            // code-authenticated
 app.use('/api/attendance', require('./routes/attendance'));    // presence ingest
@@ -169,6 +172,7 @@ app.use('/api/screenshots', require('./routes/screenshots'));       // workstati
 app.use('/api/app', require('./routes/ota'));                   // OTA app version & releases
 app.use('/api', require('./routes/ota'));                       // admin OTA releases
 app.use('/api/dashboard', require('./routes/dashboard'));      // admin
+app.use('/api/access', require('./routes/access'));           // accounts and per-tab access (super admin)
 app.use('/api/admin', require('./routes/admin'));              // admin
 app.use('/api/reports', require('./routes/reports'));          // attendance & payroll reports export
 app.use('/api/cron', require('./routes/cron'));                // Vercel Cron trigger for scheduled maintenance

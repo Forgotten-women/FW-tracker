@@ -22,7 +22,7 @@ const T = require('../util/time');
 // ---------------------------------------------------------------------------
 
 router.get('/mine/profile', async (req, res, next) => {
-  if (req.headers['x-admin-key']) {
+  if (req.headers['x-admin-key'] || req.dashboardAuthorized) {
     return requireUserOrAdminKey()(req, res, async () => {
       const empId = req.query.employeeId || req.auth.employeeId || req.auth.userId;
       if (!empId) return res.status(400).json({ status: 'ERROR', message: 'employeeId required for admin caller.' });

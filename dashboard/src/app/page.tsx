@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { Gate } from '@/components/Gate';
 import {
@@ -22,14 +22,15 @@ import { EmployeeDetailDrawer, type DrawerOpenOptions } from '@/components/Emplo
 import { UnifiedWorkforcePanel } from '@/components/UnifiedWorkforcePanel';
 import { WorkstationsPanel } from '@/components/WorkstationsPanel';
 import { EmailSettingsPanel } from '@/components/EmailSettingsPanel';
+import { AccessControlPanel } from '@/components/AccessControlPanel';
 
 import { useDashboard } from '@/hooks/useDashboard';
-import { api, clearKey, getKey, notifyKeyChanged, subscribeToKey } from '@/lib/api';
+import { api, clearKey, getSessionSnapshot, notifyKeyChanged, subscribeToKey } from '@/lib/api';
 import { notifyDesktop } from '@/lib/desktopNotify';
 import { notificationRoute, type FocusTarget, type NotificationRoute } from '@/lib/notificationRoutes';
-import type { AdminEmployee, AttendanceCorrection, EmployeeDay, EnrollmentCode, NotificationItem } from '@/lib/types';
+import type { AdminEmployee, AttendanceCorrection, EmployeeDay, EnrollmentCode, NotificationItem, SessionUser, TabLevel } from '@/lib/types';
 
-type DashboardTab = 'overview' | 'workstations' | 'leave' | 'disciplinary' | 'documents' | 'complaints' | 'workforce' | 'payroll' | 'ota' | 'settings';
+type DashboardTab = 'overview' | 'workstations' | 'leave' | 'disciplinary' | 'documents' | 'complaints' | 'workforce' | 'payroll' | 'ota' | 'settings' | 'access';
 
 export default function DashboardPage() {
   const [activeTab, setActiveTab] = useState<DashboardTab>('overview');
@@ -47,10 +48,28 @@ export default function DashboardPage() {
   // it when the same section is asked for twice.
   const [focus, setFocus] = useState<{ target: FocusTarget; nonce: number } | null>(null);
 
+  // Signed-in account. The raw stored session is the store snapshot (a stable
+  // string); the user is parsed from it.
+  const sessionRaw = useSyncExternalStore(subscribeToKey, getSessionSnapshot, () => '');
+  const sessionUser = useMemo<SessionUser | null>(() => {
+    if (!sessionRaw) return null;
+    try {
+      return (JSON.parse(sessionRaw) as { user: SessionUser }).user ?? null;
+    } catch {
+      return null;
+    }
+  }, [sessionRaw]);
+  const levelOf = useCallback(
+    (tab: string): TabLevel => (tab === 'access' ? (sessionUser?.canManageAccess ? 'edit' : 'none') : sessionUser?.tabAccess?.[tab] ?? 'none'),
+    [sessionUser],
+  );
+  const canSee = useCallback((tab: string) => levelOf(tab) !== 'none', [levelOf]);
+
   const navigateTo = useCallback((route: NotificationRoute) => {
+    if (!canSee(route.tab)) return; // a notification about a tab this account cannot open
     setActiveTab(route.tab);
     setFocus(route.focus ? { target: route.focus, nonce: Date.now() } : null);
-  }, []);
+  }, [canSee]);
 
   // Opening a notification from the toast or the desktop marks it read and goes to its page.
   const openNotification = useCallback((n: NotificationItem) => {
@@ -58,14 +77,31 @@ export default function DashboardPage() {
     navigateTo(notificationRoute(n));
   }, [navigateTo]);
 
-  // The admin key lives in sessionStorage
-  const unlocked = useSyncExternalStore(subscribeToKey, () => Boolean(getKey()), () => false);
+  // The session lives in sessionStorage; signed in means a session is stored.
+  const unlocked = Boolean(sessionUser);
 
   const lock = useCallback((message: string) => {
     clearKey();
     setGateError(message);
+    setActiveTab('overview');
     notifyKeyChanged();
   }, []);
+
+  const signOut = useCallback(async () => {
+    await api.logout();
+    lock('');
+  }, [lock]);
+
+  // Land on the first tab this account can open, and never sit on one it cannot.
+  const TAB_ORDER: DashboardTab[] = ['overview', 'workstations', 'leave', 'disciplinary', 'documents', 'complaints', 'workforce', 'payroll', 'ota', 'settings', 'access'];
+  useEffect(() => {
+    if (!sessionUser) return;
+    if (!canSee(activeTab)) {
+      const first = TAB_ORDER.find((t) => canSee(t));
+      if (first) setActiveTab(first);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionUser, activeTab, canSee]);
 
   // Newest notification time already known: the first load only sets it, so
   // opening the dashboard doesn't replay old notifications on the desktop.
@@ -89,12 +125,14 @@ export default function DashboardPage() {
     } catch (_) {}
   }, [openNotification]);
 
+  const canComplaints = canSee('complaints');
   const loadComplaintsCount = useCallback(async () => {
+    if (!canComplaints) return;
     try {
       const res = await api.fetchComplaints({ status: 'SUBMITTED' });
       setPendingComplaintsCount(res.count || 0);
     } catch (_) {}
-  }, []);
+  }, [canComplaints]);
 
   const handleIncomingNotification = useCallback((n: NotificationItem) => {
     notifyDesktop(n, () => openNotification(n));
@@ -108,20 +146,23 @@ export default function DashboardPage() {
     }, 7000);
   }, [openNotification]);
 
+  const canOverview = canSee('overview');
   const { summary, employees, connection, error, refresh } = useDashboard(
     unlocked,
     lock,
     handleIncomingNotification,
+    canOverview,
   );
 
   const loadCorrections = useCallback(async () => {
+    if (!canOverview) return;
     try {
       const res = await api.attendanceCorrections('ALL');
       setCorrections(res.corrections || []);
     } catch {
       // Handled silently
     }
-  }, []);
+  }, [canOverview]);
 
   useEffect(() => {
     if (!unlocked) return;
@@ -341,7 +382,18 @@ export default function DashboardPage() {
         </svg>
       ),
     },
+    {
+      id: 'access',
+      label: 'Access Control',
+      icon: (
+        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 11c0-1.1.9-2 2-2s2 .9 2 2-.9 2-2 2m-4-2a2 2 0 11-4 0 2 2 0 014 0zM3 20v-1a4 4 0 014-4h2a4 4 0 014 4v1m4-4h4m-2-2v4" />
+        </svg>
+      ),
+    },
   ];
+  const visibleTabs = navTabs.filter((t) => canSee(t.id));
+  const activeLevel = levelOf(activeTab);
 
   return (
     <div className="min-h-screen bg-transparent text-slate-100">
@@ -350,7 +402,8 @@ export default function DashboardPage() {
         <Header
           summary={summary}
           connection={connection}
-          onLock={() => lock('')}
+          onLock={() => void signOut()}
+          userLabel={sessionUser ? `${sessionUser.displayName}` : undefined}
           unreadNotificationsCount={unreadNotificationsCount}
           onOpenNotifications={() => setNotificationDrawerOpen(true)}
         />
@@ -358,7 +411,7 @@ export default function DashboardPage() {
         <nav aria-label="Dashboard sections" className="glass-panel rounded-2xl p-1.5">
           <div className="flex items-center justify-between gap-3 overflow-x-auto">
             <div className="flex items-center gap-1">
-              {navTabs.map((tab) => {
+              {visibleTabs.map((tab) => {
                 const isActive = activeTab === tab.id;
                 return (
                   <button
@@ -408,15 +461,24 @@ export default function DashboardPage() {
       )}
 
       <main className="px-4 pb-12 pt-4 sm:px-6">
-        {!summary ? (
+        {canOverview && !summary ? (
           <div className="flex h-64 flex-col items-center justify-center gap-3">
             <div className="h-8 w-8 animate-spin rounded-full border-2 border-indigo-500 border-t-transparent" />
             <p className="text-sm font-medium text-slate-400">Synchronizing workforce intelligence…</p>
           </div>
         ) : (
           <>
+            {activeLevel === 'view' && activeTab !== 'access' && (
+              <div role="note" className="mb-4 flex items-center gap-2.5 rounded-2xl border border-sky-500/30 bg-sky-500/10 px-4 py-2.5 text-xs text-sky-100">
+                <svg className="h-4 w-4 shrink-0 text-sky-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                </svg>
+                <span><strong className="font-semibold">View only.</strong> You can look at everything on this tab, but changes are switched off for your account.</span>
+              </div>
+            )}
+
             {/* 1. CONSOLIDATED LIVE WORKFORCE COMMAND CENTER */}
-            {activeTab === 'overview' && (
+            {activeTab === 'overview' && summary && (
               <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)]">
                 <div className="flex min-w-0 flex-col gap-6">
                   <UnifiedWorkforcePanel
@@ -436,7 +498,7 @@ export default function DashboardPage() {
 
                 <div className="flex min-w-0 flex-col gap-6">
                   <HrAlertsPanel focusSignal={focus?.target === 'hr-alerts' ? focus.nonce : undefined} />
-                  <ActivityFeed movements={summary.recentMovements} />
+                  {summary && <ActivityFeed movements={summary.recentMovements} />}
                 </div>
               </div>
             )}
@@ -537,7 +599,7 @@ export default function DashboardPage() {
                       </p>
                     </div>
                   </div>
-                  <ActivityFeed movements={summary.recentMovements} />
+                  {summary && <ActivityFeed movements={summary.recentMovements} />}
                 </div>
               </div>
             )}
@@ -553,6 +615,13 @@ export default function DashboardPage() {
             {activeTab === 'ota' && (
               <div className="flex flex-col gap-6">
                 <OtaPanel />
+              </div>
+            )}
+
+            {/* ACCESS CONTROL (super admin) */}
+            {activeTab === 'access' && sessionUser?.canManageAccess && (
+              <div className="flex flex-col gap-6">
+                <AccessControlPanel currentUserId={sessionUser.id} />
               </div>
             )}
 

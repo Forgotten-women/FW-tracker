@@ -38,6 +38,8 @@ function present(user) {
     // Serialised so the dashboard can hide controls the user cannot use.
     // Never the authority on access - the server re-checks on every request.
     permissions: [...user.permissions].sort(),
+    tabAccess: user.tabAccess,
+    canManageAccess: !!user.canManageAccess,
     mustChangePassword: user.mustChangePassword,
     mfaEnabled: user.mfaEnabled,
   };

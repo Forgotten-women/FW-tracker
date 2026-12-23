@@ -31,6 +31,8 @@ export function useDashboard(
   unlocked: boolean,
   onUnauthorized: (message: string) => void,
   onNotification?: (notification: NotificationItem) => void,
+  // False for an account without the Live Workforce tab: it has no board to load.
+  loadSummary = true,
 ): UseDashboard {
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [employees, setEmployees] = useState<AdminEmployee[]>([]);
@@ -52,7 +54,7 @@ export function useDashboard(
       const wantEmployees =
         opts.employees || Date.now() - lastEmployeesAtRef.current > EMPLOYEES_MAX_AGE_MS;
       const [s, e] = await Promise.all([
-        api.summary(),
+        loadSummary ? api.summary() : Promise.resolve(null),
         wantEmployees ? api.employees() : Promise.resolve(null),
       ]);
       if (wantEmployees && e) lastEmployeesAtRef.current = Date.now();
@@ -73,7 +75,7 @@ export function useDashboard(
     } finally {
       inFlightRef.current = false;
     }
-  }, [onUnauthorized]);
+  }, [onUnauthorized, loadSummary]);
 
   // Data, polled while the tab is visible.
   //

@@ -5,6 +5,10 @@
 // and the backend's CORS stays locked down.
 
 import type {
+  SessionUser,
+  AccessTab,
+  AccessProfile,
+  AccessAccount,
   DomainUsageItem,
   AbsenceRecord,
   FormerEmployee,
@@ -72,9 +76,9 @@ import type {
 } from './types';
 
 
-// sessionStorage, not localStorage: the key is gone when the tab closes rather
-// than sitting on a shared machine indefinitely.
-const KEY_STORAGE = 'office_tracker_admin_key';
+// sessionStorage, not localStorage: the session is gone when the tab closes
+// rather than sitting on a shared machine indefinitely.
+const SESSION_STORAGE = 'office_tracker_session';
 
 export class UnauthorizedError extends Error {}
 export class NotConfiguredError extends Error {}
@@ -99,18 +103,42 @@ export class ApiError extends Error {
   }
 }
 
-export function getKey(): string {
-  if (typeof window === 'undefined') return '';
-  return sessionStorage.getItem(KEY_STORAGE) ?? '';
+interface StoredSession {
+  token: string;
+  user: SessionUser;
 }
 
-export function setKey(key: string) {
-  sessionStorage.setItem(KEY_STORAGE, key);
+function readSession(): StoredSession | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = sessionStorage.getItem(SESSION_STORAGE);
+    return raw ? (JSON.parse(raw) as StoredSession) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The raw stored session; a stable string, so it is safe as a store snapshot. */
+export function getSessionSnapshot(): string {
+  if (typeof window === 'undefined') return '';
+  return sessionStorage.getItem(SESSION_STORAGE) ?? '';
+}
+
+export function getKey(): string {
+  return readSession()?.token ?? '';
+}
+
+export function getSessionUser(): SessionUser | null {
+  return readSession()?.user ?? null;
+}
+
+export function setSession(token: string, user: SessionUser) {
+  sessionStorage.setItem(SESSION_STORAGE, JSON.stringify({ token, user }));
   notifyKeyChanged();
 }
 
 export function clearKey() {
-  sessionStorage.removeItem(KEY_STORAGE);
+  sessionStorage.removeItem(SESSION_STORAGE);
   notifyKeyChanged();
 }
 
@@ -140,13 +168,13 @@ async function request<T>(
     ...init,
     headers: {
       'Content-Type': 'application/json',
-      'X-Admin-Key': key,
+      'X-Session-Token': key,
       ...(init.headers ?? {}),
     },
   });
 
   if (res.status === 401) {
-    throw new UnauthorizedError('That admin key was not accepted.');
+    throw new UnauthorizedError('Your session has ended. Please sign in again.');
   }
   if (res.status === 503) {
     const body = await res.json().catch(() => null);
@@ -182,12 +210,12 @@ function fileNameFrom(header: string | null, fallback: string): string {
 }
 
 /**
- * A binary GET with the admin key. Refusals come back as JSON, so they throw
+ * A binary GET with the session token. Refusals come back as JSON, so they throw
  * the same errors request() does (ApiError keeps the machine-readable code).
  */
 async function download(path: string, fallbackName: string, key = getKey()): Promise<DownloadedFile> {
-  const res = await fetch(path, { headers: { 'X-Admin-Key': key } });
-  if (res.status === 401) throw new UnauthorizedError('That admin key was not accepted.');
+  const res = await fetch(path, { headers: { 'X-Session-Token': key } });
+  if (res.status === 401) throw new UnauthorizedError('Your session has ended. Please sign in again.');
   if (!res.ok) {
     const body = await res.json().catch(() => null);
     if (res.status === 503) {
@@ -206,10 +234,10 @@ async function download(path: string, fallbackName: string, key = getKey()): Pro
   };
 }
 
-/** Multipart POST with the admin key; the browser sets the boundary itself. */
+/** Multipart POST with the session token; the browser sets the boundary itself. */
 async function upload<T>(path: string, form: FormData, key = getKey()): Promise<T> {
-  const res = await fetch(path, { method: 'POST', headers: { 'X-Admin-Key': key }, body: form });
-  if (res.status === 401) throw new UnauthorizedError('That admin key was not accepted.');
+  const res = await fetch(path, { method: 'POST', headers: { 'X-Session-Token': key }, body: form });
+  if (res.status === 401) throw new UnauthorizedError('Your session has ended. Please sign in again.');
   const body = await res.json().catch(() => null);
   if (res.status === 413) {
     throw new ApiError('The file is too large for the server to accept.', 413, body && typeof body === 'object' ? body : null);
@@ -325,17 +353,101 @@ export const api = {
     ),
 
   /**
-   * EventSource cannot send headers, so the admin key is exchanged for a
-   * single-use, short-lived ticket. That keeps the key out of the URL, the
+   * EventSource cannot send headers, so the session token is exchanged for a
+   * single-use, short-lived ticket. That keeps the token out of the URL, the
    * server access log and browser history.
    */
   sseTicket: () =>
     request<{ ticket: string }>('/api/admin/sse-ticket', { method: 'POST' }),
 
-  /** Verifies a key before storing it. */
-  verifyKey: async (key: string) => {
-    await request<DashboardSummary>('/api/dashboard/summary', {}, key);
+  /** Signs in with an account. Returns the session; the caller stores it. */
+  login: async (email: string, password: string) => {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    });
+    const body = await res.json().catch(() => null);
+    if (!res.ok) {
+      throw new ApiError(
+        body?.message ?? `Sign-in failed (HTTP ${res.status})`,
+        res.status,
+        body && typeof body === 'object' ? body : null,
+      );
+    }
+    return body as { status: string; token: string; expiresAt: number; user: SessionUser };
   },
+
+  logout: async () => {
+    try {
+      await request<{ status: string }>('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // The session may already be gone; signing out locally is what matters.
+    }
+  },
+
+  me: () => request<{ status: string; user: SessionUser }>('/api/auth/me'),
+
+  changePassword: async (token: string, currentPassword: string, newPassword: string) => {
+    const res = await fetch('/api/auth/change-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Session-Token': token },
+      body: JSON.stringify({ currentPassword, newPassword }),
+    });
+    const body = await res.json().catch(() => null);
+    if (!res.ok) {
+      throw new ApiError(
+        body?.message ?? `Could not change the password (HTTP ${res.status})`,
+        res.status,
+        body && typeof body === 'object' ? body : null,
+      );
+    }
+  },
+
+  // --- account and access administration (super admin) ----------------------
+  accessTabs: () =>
+    request<{ status: string; tabs: AccessTab[]; profiles: AccessProfile[] }>('/api/access/tabs'),
+
+  accessUsers: () =>
+    request<{ status: string; users: AccessAccount[] }>('/api/access/users'),
+
+  accessCreate: (data: {
+    email: string;
+    displayName: string;
+    profile: AccessProfile;
+    tabs: { tab: string; level: 'view' | 'edit' }[];
+  }) =>
+    request<{ status: string; account: { id: string; email: string; displayName: string; profile: AccessProfile; tempPassword: string } }>(
+      '/api/access/users',
+      { method: 'POST', body: JSON.stringify(data) },
+    ),
+
+  accessSetAccess: (
+    userId: string,
+    data: { profile: AccessProfile; tabs: { tab: string; level: 'view' | 'edit' }[] },
+  ) =>
+    request<{ status: string }>(`/api/access/users/${encodeURIComponent(userId)}/access`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+
+  accessResetPassword: (userId: string) =>
+    request<{ status: string; tempPassword: string }>(
+      `/api/access/users/${encodeURIComponent(userId)}/reset-password`,
+      { method: 'POST' },
+    ),
+
+  accessSetActive: (userId: string, active: boolean) =>
+    request<{ status: string }>(`/api/access/users/${encodeURIComponent(userId)}/active`, {
+      method: 'POST',
+      body: JSON.stringify({ active }),
+    }),
+
+  accessRevokeSessions: (userId: string) =>
+    request<{ status: string; revoked: number }>(
+      `/api/access/users/${encodeURIComponent(userId)}/revoke-sessions`,
+      { method: 'POST' },
+    ),
 
   hrAlerts: () => request<HrAlerts>('/api/hr/alerts'),
 
@@ -355,7 +467,7 @@ export const api = {
   exportCsv: async (from: string, to: string) => {
     const res = await fetch(
       `/api/admin/export?from=${from}&to=${to}`,
-      { headers: { 'X-Admin-Key': getKey() } },
+      { headers: { 'X-Session-Token': getKey() } },
     );
     if (!res.ok) throw new Error('Export failed');
     return res.blob();
@@ -830,7 +942,7 @@ export const api = {
     return fetch(`/api/documents/employee/${encodeURIComponent(employeeId)}`, {
       method: 'POST',
       headers: {
-        ...(key ? { 'X-Admin-Key': key } : {}),
+        ...(key ? { 'X-Session-Token': key } : {}),
       },
       body: formData,
     }).then(async (res) => {

@@ -233,3 +233,7 @@ ON CONFLICT (role_id, permission_id) DO NOTHING;
 -- Migration 024: monthly payroll run settings
 INSERT INTO org_settings (key, value, updated_at, updated_by) VALUES ('payroll_cutoff_day', '25', 0, 'system') ON CONFLICT DO NOTHING;
 INSERT INTO org_settings (key, value, updated_at, updated_by) VALUES ('show_payroll_estimate_to_employees', '1', 0, 'system') ON CONFLICT DO NOTHING;
+
+-- Migration 046: dashboard tab access roles
+INSERT INTO roles (id, name, description, is_system, created_at) VALUES ('full_access', 'Full access', 'Every dashboard tab, view and edit. Cannot manage accounts or access.', 1, 0) ON CONFLICT DO NOTHING;
+INSERT INTO roles (id, name, description, is_system, created_at) VALUES ('restricted', 'Restricted', 'Only the dashboard tabs a super admin has switched on for this person, each view-only or editable.', 1, 0) ON CONFLICT DO NOTHING;
