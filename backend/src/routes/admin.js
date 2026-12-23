@@ -517,14 +517,29 @@ router.get('/employees/:id/devices', async (req, res) => {
 router.get('/workstations', async (req, res) => {
   const nowMs = T.now();
   const dateKey = T.dateKey(nowMs);
-  const rows = await db.prepare(`
-    SELECT ws.*, e.name AS employee_name, e.role AS employee_role, d.platform, d.model, d.label
-    FROM workstation_sessions ws
-    JOIN employees e ON e.id = ws.employee_id
-    JOIN devices d ON d.id = ws.device_id
-    WHERE ws.session_date = ? AND d.revoked_at IS NULL
-    ORDER BY ws.last_heartbeat_at DESC
-  `).all(dateKey);
+  let rows;
+  try {
+    rows = await db.prepare(`
+      SELECT ws.*, e.name AS employee_name, e.role AS employee_role, e.employee_number,
+             COALESCE(e.live_screen_enabled, 1) AS live_screen_enabled,
+             d.platform, d.model, d.label
+      FROM workstation_sessions ws
+      JOIN employees e ON e.id = ws.employee_id
+      JOIN devices d ON d.id = ws.device_id
+      WHERE ws.session_date = ? AND d.revoked_at IS NULL
+      ORDER BY ws.last_heartbeat_at DESC
+    `).all(dateKey);
+  } catch {
+    rows = await db.prepare(`
+      SELECT ws.*, e.name AS employee_name, e.role AS employee_role, e.employee_number,
+             d.platform, d.model, d.label
+      FROM workstation_sessions ws
+      JOIN employees e ON e.id = ws.employee_id
+      JOIN devices d ON d.id = ws.device_id
+      WHERE ws.session_date = ? AND d.revoked_at IS NULL
+      ORDER BY ws.last_heartbeat_at DESC
+    `).all(dateKey);
+  }
 
   // Synchronize break records for today (from mobile check-ins / HR breaks)
   const breakRows = await db.prepare(`
@@ -594,6 +609,7 @@ router.get('/workstations', async (req, res) => {
         lastHeartbeat: T.displayTime(r.last_heartbeat_at),
         agentVersion: agentInfos.get(r.device_id)?.version || null,
         screenPermission: liveFrame.screenPermissionOf(agentInfos.get(r.device_id), r.platform),
+        liveScreenEnabled: !liveView.isEmployeeRowBlocked(r),
       };
     }),
   });
@@ -668,6 +684,16 @@ router.post('/workstations/:deviceId/request-stream', async (req, res) => {
       return res.status(404).json({ status: 'ERROR', message: 'Workstation device not found or revoked.' });
     }
 
+    if (await liveView.isDisabledForEmployee(dev.employee_id, nowMs)) {
+      await liveFrame.clearFrame(deviceId);
+      liveView.forget(deviceId, dev.employee_id);
+      return res.status(403).json({
+        status: 'FORBIDDEN',
+        code: 'LIVE_SCREEN_DISABLED',
+        message: 'Live screen is disabled for this employee.',
+      });
+    }
+
     await liveView.ensureLiveStreamTable();
     await db.prepare(`
       INSERT INTO workstation_live_streams (device_id, employee_id, requested_at, last_frame_at, frame_base64, status, updated_at)
@@ -711,6 +737,22 @@ router.get('/workstations/:deviceId/live-frame', async (req, res) => {
   const frameStore = liveFrame.storeKind();
 
   try {
+    const dev = await db.prepare('SELECT employee_id FROM devices WHERE id = ?').get(deviceId);
+    if (!dev) {
+      return res.status(404).json({ status: 'ERROR', message: 'Workstation device not found.' });
+    }
+
+    if (await liveView.isDisabledForEmployee(dev.employee_id, nowMs)) {
+      await liveFrame.clearFrame(deviceId);
+      return res.status(403).json({
+        status: 'FORBIDDEN',
+        phase: 'ENDED',
+        active: false,
+        frameBase64: null,
+        message: 'Live screen is disabled for this employee.',
+      });
+    }
+
     // Keep the request alive while the viewer is open -- a conditional write
     // at most every few seconds, not an UPDATE on every poll.
     await liveView.ensureLiveStreamTable();
@@ -744,12 +786,6 @@ router.get('/workstations/:deviceId/live-frame', async (req, res) => {
         agent,
         frameStore,
       });
-    }
-
-    // No live frame: work out why, so the viewer can say so.
-    const dev = await db.prepare('SELECT employee_id FROM devices WHERE id = ?').get(deviceId);
-    if (!dev) {
-      return res.status(404).json({ status: 'ERROR', message: 'Workstation device not found.' });
     }
 
     const [streamRow, permission, lastSeenAt] = await Promise.all([
@@ -813,6 +849,9 @@ router.post('/workstations/:deviceId/stop-stream', async (req, res) => {
 function normalizeAppName(name) {
   const trimmed = String(name || '').trim();
   const lower = trimmed.toLowerCase();
+  if (lower.includes('[ null ]') || lower.includes('bundle path=') || lower.includes('!cgsconnection')) {
+    return 'Desktop Active';
+  }
   if (lower === 'whatsapp.root' || lower === 'whatsapp.exe') return 'WhatsApp';
   if (lower === 'worksync' || lower === 'worksync.exe' || lower === 'office-tracker-desktop' || lower === 'office-tracker-desktop.exe') {
     return 'WorkSync';

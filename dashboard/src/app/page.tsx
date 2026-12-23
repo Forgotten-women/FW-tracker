@@ -417,7 +417,7 @@ export default function DashboardPage() {
           <>
             {/* 1. CONSOLIDATED LIVE WORKFORCE COMMAND CENTER */}
             {activeTab === 'overview' && (
-              <div className="grid grid-cols-1 gap-6 xl:grid-cols-[2.2fr_1fr]">
+              <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)]">
                 <div className="flex min-w-0 flex-col gap-6">
                   <UnifiedWorkforcePanel
                     summary={summary}
@@ -509,14 +509,16 @@ export default function DashboardPage() {
 
             {/* 6. WORKFORCE DIRECTORY TAB */}
             {activeTab === 'workforce' && (
-              <div className="grid grid-cols-1 gap-6 xl:grid-cols-[2fr_1fr]">
-                <TeamPanel
-                  employees={employees}
-                  onAdd={addEmployee}
-                  onPair={pairDevice}
-                  onRefresh={refresh}
-                />
-                <div className="flex flex-col gap-6">
+              <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+                <div className="min-w-0">
+                  <TeamPanel
+                    employees={employees}
+                    onAdd={addEmployee}
+                    onPair={pairDevice}
+                    onRefresh={refresh}
+                  />
+                </div>
+                <div className="flex min-w-0 flex-col gap-6">
                   <div className="glass-panel rounded-2xl p-6">
                     <h3 className="text-base font-bold text-white">Staff Management & Onboarding</h3>
                     <p className="mt-2 text-xs leading-relaxed text-slate-400">

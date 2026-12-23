@@ -1289,6 +1289,7 @@ export interface WorkstationItem {
   connectedBssid: string | null;
   lastHeartbeat: string;
   agentVersion?: string | null;
+  liveScreenEnabled?: boolean;
   // false: a Mac without Screen Recording permission (live view shows only
   // WorkSync); null: unknown (older Mac agent).
   screenPermission?: boolean | null;

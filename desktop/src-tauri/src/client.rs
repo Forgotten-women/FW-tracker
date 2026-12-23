@@ -130,6 +130,8 @@ pub struct LiveViewConfig {
     #[serde(default)]
     pub protocol: u32,
     #[serde(default)]
+    pub disabled: bool,
+    #[serde(default)]
     pub realtime: Option<RealtimeConfig>,
 }
 

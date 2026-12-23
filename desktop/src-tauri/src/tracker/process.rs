@@ -160,15 +160,29 @@ fn macos_front_app_via_lsappinfo() -> Option<String> {
     if !ok || asn_raw.is_empty() || asn_raw == "-" {
         return None;
     }
-    let (info_raw, _, ok2) =
-        run_cmd_timeout("/usr/bin/lsappinfo", &["info", "-only", "name", &asn_raw], 400)?;
+    let (info_raw, _, ok2) = run_cmd_timeout(
+        "/usr/bin/lsappinfo",
+        &["info", "-only", "LSDisplayName", &asn_raw],
+        400,
+    )?;
     if !ok2 || info_raw.is_empty() {
         return None;
     }
-    if let Some((_, rhs)) = info_raw.split_once('=') {
-        let cleaned = rhs.trim().trim_matches('"').trim().to_lowercase();
-        if !cleaned.is_empty() {
-            return Some(cleaned);
+    for line in info_raw.lines() {
+        let trimmed = line.trim();
+        if !trimmed.contains("LSDisplayName") {
+            continue;
+        }
+        if let Some((_, rhs)) = trimmed.split_once('=') {
+            let cleaned = rhs.trim().trim_matches('"').trim().to_lowercase();
+            if !cleaned.is_empty()
+                && !cleaned.contains("[ null ]")
+                && !cleaned.contains("bundle path=")
+                && !cleaned.contains("!cgsconnection")
+                && cleaned != "null"
+            {
+                return Some(cleaned);
+            }
         }
     }
     None
@@ -498,13 +512,23 @@ pub fn parse_active_application(proc_name: &str, title: &str) -> String {
 /// Returns Some((process_name, duration_secs)) if an unapproved process has been active > 15m.
 pub fn inspect_and_track_anomaly(approved_csv: &str) -> Option<(String, u64)> {
     let proc = get_foreground_process_name().unwrap_or_else(|| "unknown".to_string());
-    if proc == "unknown" || proc.is_empty() {
+    if proc == "unknown"
+        || proc.is_empty()
+        || proc.contains("[ null ]")
+        || proc.contains("bundle path=")
+        || proc.contains("!cgsconnection")
+    {
         return None;
     }
 
     // Standard baseline system processes that are always allowed
     let is_approved = proc.contains("explorer")
         || proc.contains("finder")
+        || proc.contains("loginwindow")
+        || proc.contains("screensaver")
+        || proc.contains("lockscreen")
+        || proc.contains("windowserver")
+        || proc.contains("dock")
         || proc.contains("officetracker")
         || proc.contains("office-tracker")
         || proc.contains("worksync")

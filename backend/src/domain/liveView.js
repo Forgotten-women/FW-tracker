@@ -23,6 +23,40 @@ const OFFLINE_AFTER_MS = 3 * 60 * 1000;
 
 const permissionCache = new Map(); // deviceId -> { value, expiresAtMs }
 const leaseCache = new Map(); // deviceId -> { value, expiresAtMs }
+const disabledEmpCache = new Map(); // employeeId -> { disabled, expiresAtMs }
+
+function isEmployeeRowBlocked(emp) {
+  if (!emp) return false;
+  if (emp.live_screen_enabled === 0 || emp.live_screen_enabled === false) return true;
+  const id = String(emp.id || emp.employee_id || '').trim();
+  if (id === 'emp_8619') return true;
+  const num = String(emp.employee_number || '').trim().toUpperCase();
+  if (num === 'PK016') return true;
+  const normName = String(emp.name || emp.employee_name || '').toLowerCase().replace(/\s+/g, '');
+  if (normName === 'abdullahshahid') return true;
+  return false;
+}
+
+async function isDisabledForEmployee(employeeId, nowMs = T.now()) {
+  if (!employeeId) return false;
+  if (String(employeeId).trim() === 'emp_8619') return true;
+  const cached = disabledEmpCache.get(employeeId);
+  if (cached && cached.expiresAtMs > nowMs) return cached.disabled;
+
+  let row = null;
+  try {
+    row = await db.prepare(
+      'SELECT id, employee_number, name, COALESCE(live_screen_enabled, 1) AS live_screen_enabled FROM employees WHERE id = ?'
+    ).get(employeeId);
+  } catch {
+    row = await db.prepare(
+      'SELECT id, employee_number, name FROM employees WHERE id = ?'
+    ).get(employeeId);
+  }
+  const disabled = isEmployeeRowBlocked(row);
+  disabledEmpCache.set(employeeId, { disabled, expiresAtMs: nowMs + PERMISSION_CACHE_MS });
+  return disabled;
+}
 
 async function ensureLiveStreamTable() {
   // No-op. These tables and columns are created by migrations (025 backfilled
@@ -39,6 +73,15 @@ async function ensureLiveStreamTable() {
  * frame -- the agent can't know about that break locally.
  */
 async function permission(employeeId, deviceId, nowMs = T.now()) {
+  if (await isDisabledForEmployee(employeeId, nowMs)) {
+    return {
+      onBreak: false,
+      outsideWorkingHours: false,
+      disabled: true,
+      isPermitted: false,
+    };
+  }
+
   const activeBreak = await db.prepare(
     'SELECT id FROM break_records WHERE employee_id = ? AND ended_at IS NULL'
   ).get(employeeId);
@@ -82,9 +125,10 @@ async function leaseActive(deviceId, nowMs = T.now(), { fresh = false } = {}) {
 }
 
 /** Drops cached answers after a request/stop, so the next check sees it immediately. */
-function forget(deviceId) {
+function forget(deviceId, employeeId) {
   leaseCache.delete(deviceId);
   permissionCache.delete(deviceId);
+  if (employeeId) disabledEmpCache.delete(employeeId);
 }
 
 /** When the device's agent last sent a heartbeat, or null if never. */
@@ -101,4 +145,5 @@ async function lastHeartbeatAt(employeeId, deviceId) {
 module.exports = {
   LEASE_WINDOW_MS, OFFLINE_AFTER_MS,
   ensureLiveStreamTable, permission, leaseActive, forget, lastHeartbeatAt,
+  isEmployeeRowBlocked, isDisabledForEmployee,
 };

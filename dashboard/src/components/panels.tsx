@@ -1302,62 +1302,73 @@ export function TeamPanel({
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
               {paginatedEmployees.map((e) => {
                 const cur = e.currency || 'PKR';
-                const curSymbol = cur === 'GBP' ? '£' : cur === 'PKR' ? '₨' : '$';
+                const curSymbol = cur === 'GBP' ? '£' : cur === 'PKR' ? '₨' : cur === 'EUR' ? '€' : '$';
                 return (
                   <div
                     key={e.id}
-                    className="flex flex-col justify-between gap-3 rounded-2xl border border-white/8 bg-slate-900/60 p-4 transition-all hover:border-white/15 overflow-hidden"
+                    className="flex min-w-0 flex-col justify-between gap-3 rounded-2xl border border-white/8 bg-slate-900/60 p-4 transition-all hover:border-white/15 overflow-hidden"
                   >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex items-start justify-between gap-3 min-w-0">
+                      <div className="flex items-start gap-3 min-w-0 flex-1">
                         <div className="grid h-10 w-10 place-items-center rounded-xl bg-indigo-500/10 text-indigo-400 font-bold border border-indigo-500/20 shrink-0">
                           {e.name.charAt(0).toUpperCase()}
                         </div>
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-bold text-white text-sm truncate">{e.name}</span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-bold text-white text-sm truncate" title={e.name}>
+                              {e.name}
+                            </span>
                             {e.employeeNumber && (
                               <span className="rounded-md bg-indigo-500/15 px-2 py-0.5 text-[11px] font-mono font-bold text-indigo-300 border border-indigo-500/30 shrink-0">
                                 {e.employeeNumber}
                               </span>
                             )}
-                            <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-extrabold text-emerald-400 border border-emerald-500/20 shrink-0">
-                              {e.deviceCount} Device{e.deviceCount === 1 ? '' : 's'}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => handleToggleAppTracking(e)}
-                              title="Click to toggle Application/Window Title Tracking (BYOD Personal Laptop Privacy)"
-                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold border transition cursor-pointer shrink-0 ${
-                                e.appTrackingEnabled !== false
-                                  ? 'bg-teal-500/10 text-teal-400 border-teal-500/20 hover:bg-teal-500/20'
-                                  : 'bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25'
-                              }`}
-                            >
-                              {e.appTrackingEnabled !== false ? <><ShieldCheckIcon className="inline-block h-3 w-3" /> App Tracking: ON</> : <><LockIcon className="inline-block h-3 w-3" /> BYOD: App Tracking OFF</>}
-                            </button>
                           </div>
-                          <span className="text-xs text-slate-400 block truncate">{e.role}</span>
+                          <span className="mt-0.5 text-xs text-slate-400 block truncate" title={e.role}>
+                            {e.role}
+                          </span>
                         </div>
                       </div>
-                      <div className="text-right shrink-0">
+                      <div className="text-right shrink-0 pl-2">
                         {e.baseSalary ? (
-                          <div className="font-mono text-xs font-bold text-emerald-400">
+                          <div className="font-mono text-xs font-bold text-emerald-400 whitespace-nowrap">
                             {curSymbol}{Number(e.baseSalary).toLocaleString()}
                             <span className="text-[10px] text-slate-500 font-normal block">/ month</span>
                           </div>
                         ) : (
-                          <span className="text-[11px] text-slate-500 italic block">No salary set</span>
+                          <span className="text-[11px] text-slate-500 italic block whitespace-nowrap">No salary set</span>
                         )}
                         {e.startDate && (
-                          <span className="text-[10px] text-slate-400 block mt-0.5">
+                          <span className="text-[10px] text-slate-400 block mt-0.5 whitespace-nowrap">
                             Joined {e.startDate}
                           </span>
                         )}
                       </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-extrabold text-emerald-400 border border-emerald-500/20 shrink-0">
+                        {e.deviceCount} Device{e.deviceCount === 1 ? '' : 's'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleAppTracking(e)}
+                        title="Click to toggle Application/Window Title Tracking (BYOD Personal Laptop Privacy)"
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold border transition cursor-pointer shrink-0 ${
+                          e.appTrackingEnabled !== false
+                            ? 'bg-teal-500/10 text-teal-400 border-teal-500/20 hover:bg-teal-500/20'
+                            : 'bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25'
+                        }`}
+                      >
+                        {e.appTrackingEnabled !== false ? (
+                          <><ShieldCheckIcon className="h-3 w-3 shrink-0" /> App Tracking: ON</>
+                        ) : (
+                          <><LockIcon className="h-3 w-3 shrink-0" /> BYOD: App Tracking OFF</>
+                        )}
+                      </button>
                     </div>
                     <div className="flex flex-wrap items-center justify-end gap-2 border-t border-white/5 pt-2.5">
                       <Button
@@ -1551,18 +1562,19 @@ export function ActivityFeed({ movements }: { movements: Movement[] }) {
             return (
               <div
                 key={m.id}
-                className="flex items-start gap-3 rounded-xl border border-white/5 bg-slate-900/50 p-3 transition-colors hover:bg-slate-900/80"
+                className="flex min-w-0 items-start gap-3 overflow-hidden rounded-xl border border-white/5 bg-slate-900/50 p-3 transition-colors hover:bg-slate-900/80"
               >
                 <span
-                  className={`mt-0.5 rounded-md px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wider ${style.bg} ${style.text}`}
+                  className={`mt-0.5 shrink-0 max-w-[165px] truncate rounded-md px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wider ${style.bg} ${style.text}`}
+                  title={m.type}
                 >
                   {m.type}
                 </span>
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1 overflow-hidden">
                   <div className="truncate text-xs font-bold text-slate-200">{m.name}</div>
-                  <div className="truncate text-[11px] text-slate-400">{m.details}</div>
+                  <div className="truncate text-[11px] text-slate-400" title={m.details}>{m.details}</div>
                 </div>
-                <span className="font-mono text-[11px] text-slate-400 shrink-0">{m.time}</span>
+                <span className="font-mono text-[11px] text-slate-400 shrink-0 whitespace-nowrap">{m.time}</span>
               </div>
             );
           })}

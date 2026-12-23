@@ -154,8 +154,20 @@ function extractDomainFromAppLabel(appLabel) {
   return { domain, browser: m[2] };
 }
 
+function isBogusProcessOrAppString(s) {
+  const lower = String(s || '').toLowerCase();
+  return (
+    lower.includes('[ null ]') ||
+    lower.includes('bundle path=') ||
+    lower.includes('executable path=') ||
+    lower.includes('!cgsconnection') ||
+    lower.includes('arch=!!none')
+  );
+}
+
 function normalizeIncomingAppName(rawName) {
   const trimmed = String(rawName || '').trim();
+  if (!trimmed || isBogusProcessOrAppString(trimmed)) return '';
   const lower = trimmed.toLowerCase();
   if (lower === 'whatsapp.root' || lower === 'whatsapp.exe') return 'WhatsApp';
   if (lower === 'worksync' || lower === 'worksync.exe' || lower === 'office-tracker-desktop' || lower === 'office-tracker-desktop.exe') {
@@ -1092,13 +1104,16 @@ router.post('/heartbeat', requireDevice, async (req, res) => {
   }
 
   // Check if an authorized HR stream request is active (requested within last 25s)
+  const liveScreenDisabled = await liveView.isDisabledForEmployee(employeeId, nowMs).catch(() => false);
   let liveStreamRequested = false;
-  try {
-    const isLeaseActive = await liveView.leaseActive(deviceId, nowMs, { fresh: true });
-    if (isLeaseActive && !outsideWorkingHours && !hasOpenBreak && !isManualBreak) {
-      liveStreamRequested = true;
-    }
-  } catch (_) {}
+  if (!liveScreenDisabled) {
+    try {
+      const isLeaseActive = await liveView.leaseActive(deviceId, nowMs, { fresh: true });
+      if (isLeaseActive && !outsideWorkingHours && !hasOpenBreak && !isManualBreak) {
+        liveStreamRequested = true;
+      }
+    } catch (_) {}
+  }
 
   res.json({
     status: 'SUCCESS',
@@ -1128,10 +1143,11 @@ router.post('/heartbeat', requireDevice, async (req, res) => {
       : 'COUNTED',
     liveStreamRequested,
     // Where to listen for an instant live-view request (see lib/liveDoorbell.js).
-    // null when Supabase Realtime isn't configured: the agent then keeps polling.
+    // null when Supabase Realtime isn't configured or live screen is disabled for this employee.
     liveView: {
       protocol: 2,
-      realtime: liveDoorbell.clientConfigFor(deviceId),
+      disabled: liveScreenDisabled,
+      realtime: liveScreenDisabled ? null : liveDoorbell.clientConfigFor(deviceId),
     },
     shiftWindow: {
       isWorkingDay: sched.isWorkingDay,
@@ -1640,6 +1656,9 @@ router.post('/anomaly', requireDevice, async (req, res) => {
   if (!processName) {
     return res.status(400).json({ status: 'ERROR', message: 'processName is required' });
   }
+  if (isBogusProcessOrAppString(processName)) {
+    return res.status(200).json({ status: 'IGNORED', reason: 'system_null_asn' });
+  }
 
   const nowMs = T.now();
   const anomalyId = 'anom_' + crypto.randomBytes(8).toString('hex');
@@ -1721,6 +1740,9 @@ router.get('/stream-status', requireDevice, async (req, res) => {
   const nowMs = T.now();
 
   try {
+    if (await liveView.isDisabledForEmployee(employeeId, nowMs)) {
+      return res.json({ status: 'SUCCESS', liveStreamRequested: false, isPermitted: false, disabled: true });
+    }
     // Always fresh here: this is the call that starts a stream, so a lease
     // cached from before the request was made must not answer "no".
     const requested = await liveView.leaseActive(deviceId, nowMs, { fresh: true });
@@ -1799,7 +1821,7 @@ router.post('/stream-frame', requireDevice, async (req, res) => {
       return res.json({
         status: 'PAUSED',
         continue: false,
-        reason: permission.onBreak ? 'ON_BREAK' : 'OUTSIDE_HOURS',
+        reason: permission.disabled ? 'DISABLED' : (permission.onBreak ? 'ON_BREAK' : 'OUTSIDE_HOURS'),
         message: 'Workstation screen telemetry paused for privacy.'
       });
     }

@@ -53,6 +53,7 @@ struct Hub {
     doorbell_up: AtomicBool,
     outside_hours: AtomicBool,
     server_break: AtomicBool,
+    live_disabled: AtomicBool,
 }
 
 fn hub() -> &'static Hub {
@@ -65,7 +66,18 @@ fn hub() -> &'static Hub {
         doorbell_up: AtomicBool::new(false),
         outside_hours: AtomicBool::new(false),
         server_break: AtomicBool::new(false),
+        live_disabled: AtomicBool::new(false),
     })
+}
+
+fn is_config_subject_blocked(cfg: &AppConfig) -> bool {
+    let norm: String = cfg
+        .employee_name
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_lowercase();
+    norm == "abdullahshahid"
 }
 
 fn current_config(app: &AppHandle) -> AppConfig {
@@ -79,7 +91,14 @@ pub fn on_heartbeat(resp: &HeartbeatResponse) {
     h.outside_hours.store(resp.outside_working_hours.unwrap_or(false), Ordering::SeqCst);
     h.server_break.store(resp.today.on_break, Ordering::SeqCst);
 
-    let next = resp.live_view.as_ref().and_then(|lv| lv.realtime.clone());
+    let disabled = resp.live_view.as_ref().map(|lv| lv.disabled).unwrap_or(false);
+    h.live_disabled.store(disabled, Ordering::SeqCst);
+
+    let next = if disabled {
+        None
+    } else {
+        resp.live_view.as_ref().and_then(|lv| lv.realtime.clone())
+    };
     let changed = {
         let mut cur = h.realtime.lock().unwrap();
         if *cur != next {
@@ -93,7 +112,7 @@ pub fn on_heartbeat(resp: &HeartbeatResponse) {
         h.config_changed.notify_one();
     }
 
-    if resp.live_stream_requested == Some(true) {
+    if !disabled && resp.live_stream_requested == Some(true) {
         h.ring.notify_one();
     }
 }
@@ -108,7 +127,12 @@ pub async fn run_doorbell(app: AppHandle) {
 
     loop {
         let cfg = current_config(&app);
-        let rt = hub().realtime.lock().unwrap().clone();
+        let disabled = hub().live_disabled.load(Ordering::SeqCst) || is_config_subject_blocked(&cfg);
+        let rt = if disabled {
+            None
+        } else {
+            hub().realtime.lock().unwrap().clone()
+        };
         let rt = match rt {
             Some(rt) if !cfg.token.is_empty() => rt,
             _ => {
@@ -313,12 +337,13 @@ pub async fn run_stream_worker(app: AppHandle) {
         }
 
         let cfg = current_config(&app);
-        if cfg.token.is_empty() {
+        if cfg.token.is_empty() || is_config_subject_blocked(&cfg) {
             continue;
         }
         
         let h = hub();
-        if h.outside_hours.load(Ordering::SeqCst)
+        if h.live_disabled.load(Ordering::SeqCst)
+            || h.outside_hours.load(Ordering::SeqCst)
             || h.server_break.load(Ordering::SeqCst)
             || crate::IS_MANUAL_BREAK.load(Ordering::SeqCst)
         {
@@ -387,7 +412,10 @@ async fn stream_session(app: &AppHandle) {
             break;
         }
         let cfg = current_config(app);
-        if cfg.token.is_empty() {
+        if cfg.token.is_empty()
+            || is_config_subject_blocked(&cfg)
+            || hub().live_disabled.load(Ordering::SeqCst)
+        {
             break;
         }
 

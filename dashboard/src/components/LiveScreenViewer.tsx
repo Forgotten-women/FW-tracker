@@ -70,6 +70,15 @@ interface Props {
 }
 
 export function LiveScreenViewer({ deviceId, employeeName, model, onClose }: Props) {
+  const isBlockedSubject =
+    (employeeName || '').toLowerCase().replace(/\s+/g, '') === 'abdullahshahid';
+
+  useEffect(() => {
+    if (isBlockedSubject) {
+      onClose();
+    }
+  }, [isBlockedSubject, onClose]);
+
   const [session, setSession] = useState(0);
   const [phase, setPhase] = useState<ViewPhase>('REQUESTING');
   const [info, setInfo] = useState<LiveFrameResponse | null>(null);
@@ -100,13 +109,15 @@ export function LiveScreenViewer({ deviceId, employeeName, model, onClose }: Pro
 
   // Clean up: stop the stream on unmount
   useEffect(() => {
+    if (isBlockedSubject) return;
     return () => {
       api.stopLiveStream(deviceId).catch(() => {});
     };
-  }, [deviceId]);
+  }, [deviceId, isBlockedSubject]);
 
   // One session: request the stream, then poll until a final state.
   useEffect(() => {
+    if (isBlockedSubject) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const sessionStart = Date.now();

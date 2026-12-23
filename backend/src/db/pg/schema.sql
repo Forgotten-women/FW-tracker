@@ -399,6 +399,7 @@ CREATE TABLE IF NOT EXISTS employees (
   overtime_counted BIGINT NOT NULL DEFAULT 0,
   flexible_hours INTEGER NOT NULL DEFAULT 0,
   flexible_target_minutes INTEGER,
+  live_screen_enabled INTEGER NOT NULL DEFAULT 1,
   PRIMARY KEY (id)
 );
 

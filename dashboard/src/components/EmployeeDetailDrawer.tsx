@@ -497,9 +497,17 @@ export function EmployeeDetailDrawer({ employee, onClose, onOpenPairing, onRefre
     }
   }, [employee?.employeeId, selectedShotDate, loadTelemetry, loadEmployeeScreenshots, loadShiftData]);
 
-  // Live Screen Handlers
+  // Live Screen Override & Handlers
+  const isLiveScreenDisabled = Boolean(
+    workstation?.liveScreenEnabled === false ||
+      employee?.employeeId === 'emp_8619' ||
+      employee?.employeeNumber?.toUpperCase() === 'PK016' ||
+      (employee?.employeeName || '').toLowerCase().replace(/\s+/g, '') === 'abdullahshahid' ||
+      (workstation?.employeeName || '').toLowerCase().replace(/\s+/g, '') === 'abdullahshahid',
+  );
+
   const handleOpenLiveScreen = () => {
-    if (!workstation?.deviceId) return;
+    if (!workstation?.deviceId || isLiveScreenDisabled) return;
     const confirmed = window.confirm(
       `Start live screen viewing for ${employee?.employeeName || 'this employee'}? ` +
         'Their workstation screen will be streamed to you in near real time until you close this view.',
@@ -692,7 +700,7 @@ export function EmployeeDetailDrawer({ employee, onClose, onOpenPairing, onRefre
               <div className="mt-4 pt-3.5 border-t border-white/8 flex items-center justify-between gap-3 flex-wrap">
                 <div className="flex items-center gap-2 flex-wrap">
                   {/* Live Screen Quick Button */}
-                  {workstation?.deviceId && (
+                  {workstation?.deviceId && !isLiveScreenDisabled && (
                     <button
                       type="button"
                       onClick={handleOpenLiveScreen}
@@ -1156,7 +1164,7 @@ export function EmployeeDetailDrawer({ employee, onClose, onOpenPairing, onRefre
                             {workstation.status === 'AGENT_STOPPED' ? 'Agent stopped by user' : workstation.status}
                           </Badge>
 
-                          {workstation.deviceId && (
+                          {workstation.deviceId && !isLiveScreenDisabled && (
                             <button
                               type="button"
                               onClick={handleOpenLiveScreen}
@@ -2225,7 +2233,7 @@ export function EmployeeDetailDrawer({ employee, onClose, onOpenPairing, onRefre
       </div>
 
       {/* Real-time Workstation Live Screen Modal */}
-      {isLiveScreenOpen && workstation?.deviceId && (
+      {isLiveScreenOpen && workstation?.deviceId && !isLiveScreenDisabled && (
         <LiveScreenViewer
           deviceId={workstation.deviceId}
           employeeName={employee.employeeName}

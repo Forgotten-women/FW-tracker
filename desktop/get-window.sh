@@ -29,7 +29,7 @@ fi
 
 ASN=$(/usr/bin/lsappinfo front 2>/dev/null)
 if [ -n "$ASN" ] && [ "$ASN" != "-" ]; then
-  APP_NAME=$(/usr/bin/lsappinfo info -only name "$ASN" 2>/dev/null | sed -n 's/.*"LSDisplayName"="\([^"]*\)".*/\1/p')
+  APP_NAME=$(/usr/bin/lsappinfo info -only LSDisplayName "$ASN" 2>/dev/null | sed -n 's/.*"LSDisplayName"="\([^"]*\)".*/\1/p')
   if [ -n "$APP_NAME" ]; then
     echo "{\"process\":\"$APP_NAME\",\"title\":\"\"}"
     exit 0
