@@ -91,13 +91,16 @@ function planDay(row, posted) {
   return { stored, comp, dailyReduce, posted, ledgerReduce };
 }
 
-async function run(client, { apply, nowMs = Date.now() }) {
+async function run(client, { apply, nowMs = Date.now(), derivedBefore = null }) {
   const q = (sql, p) => client.query(sql, p).then(r => r.rows);
   const n = (v) => Number(v) || 0;
 
   await client.query(apply ? 'BEGIN' : 'BEGIN READ ONLY');
   try {
     // Lock the two tables for the duration of an apply so nothing posts between plan and write.
+    // A bounded wait: when a recurring caller (the policy guard) cannot get the lock it aborts
+    // and tries again on its next pass instead of queueing behind someone's long write.
+    if (apply) await client.query("SET LOCAL lock_timeout = '5s'");
     if (apply) await client.query('LOCK TABLE attendance_daily_summary, attendance_deficit_ledger IN SHARE ROW EXCLUSIVE MODE');
 
     const emps = new Map((await q('SELECT id, name FROM employees')).map(e => [e.id, e.name]));
@@ -126,7 +129,8 @@ async function run(client, { apply, nowMs = Date.now() }) {
       FROM attendance_daily_summary
       WHERE is_working_day = 1
         AND daily_deficit_minutes > late_minutes + early_departure_minutes + excess_break_minutes
-      ORDER BY employee_id, date_key`);
+        AND ($1::bigint IS NULL OR derived_at <= $1::bigint)
+      ORDER BY employee_id, date_key`, [derivedBefore]);
 
     const hrCreditDays = new Set((await q(`SELECT employee_id, date_key FROM attendance_deficit_ledger WHERE entry_type = 'HR_ADJUSTMENT'`))
       .map(r => `${r.employee_id}|${r.date_key}`));

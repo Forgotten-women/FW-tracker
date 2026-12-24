@@ -692,6 +692,9 @@ async function runMaintenanceTick(nowMs = T.now()) {
       // First, so nobody past their final employment date is expected at work today.
       try { await require('./domain/people').applyScheduledFormerEmployees(nowMs); } catch (err) { console.error('[jobs] former employees failed:', err.message); }
       await rollover(nowMs);
+      // Holds every closed day to company policy (deficit = late + early + extra
+      // break), whichever backend instance finalised it.
+      try { await require('./domain/deficitPolicyGuard').enforce(nowMs); } catch (err) { console.error('[jobs] policy guard failed:', err.message); }
       // Its own guard: a stuck break silently books whole days as break time.
       try { await A.closeStaleBreaks(null, nowMs); } catch (err) { console.error('[jobs] closeStaleBreaks failed:', err.message); }
       try { await autoClockOut(nowMs); } catch (err) { console.error('[jobs] autoClockOut failed:', err.message); }

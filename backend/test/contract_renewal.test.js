@@ -28,7 +28,10 @@ test('renewing keeps the record, moves the end date, and the alert goes', async 
   await assert.rejects(people.renewContract({ employeeId: 'emp_c', contractEndDate: '2027-10-12', reason: '', actor: 't' }), /reason/);
 
   const r = await people.renewContract({ employeeId: 'emp_c', contractEndDate: '2027-10-12', reason: 'Renewed for a year', actor: 't' });
-  assert.deepEqual(r, { employeeId: 'emp_c', contractStartDate: '2026-10-13', contractEndDate: '2027-10-12' });
+  // The result also reports the terms now in force (type, notice, probation review); this test is about the dates.
+  assert.equal(r.employeeId, 'emp_c');
+  assert.equal(r.contractStartDate, '2026-10-13');
+  assert.equal(r.contractEndDate, '2027-10-12');
   const er = await db.prepare("SELECT * FROM employment_records WHERE employee_id = 'emp_c'").all();
   assert.equal(er.length, 1);
   assert.equal(er[0].id, 'er_c');
