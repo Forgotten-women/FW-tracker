@@ -73,6 +73,7 @@ import type {
   InvoiceStatement,
   InvoiceTemplateResponse,
   InvoiceTemplateUploadResult,
+  PenaltyOption,
 } from './types';
 
 
@@ -924,12 +925,12 @@ export const api = {
       `/api/attendance/employee/${encodeURIComponent(employeeId)}/deficit-period/settle`,
       { method: 'POST', body: JSON.stringify(data) },
     ),
-  deficitPenaltyPreview: (employeeId: string, data: { period: string; option: 'NONE' | 'OPTION_1' | 'OPTION_2' }) =>
+  deficitPenaltyPreview: (employeeId: string, data: { period: string; option: PenaltyOption }) =>
     request<{ status: string; preview: DeficitPenaltyPreview }>(
       `/api/attendance/employee/${encodeURIComponent(employeeId)}/deficit-period/penalty/preview`,
       { method: 'POST', body: JSON.stringify(data) },
     ),
-  deficitPenalty: (employeeId: string, data: { period: string; option: 'NONE' | 'OPTION_1' | 'OPTION_2'; reason: string; approvedBy: string; allowOutstanding?: boolean }) =>
+  deficitPenalty: (employeeId: string, data: { period: string; option: PenaltyOption; reason: string; approvedBy: string; allowOutstanding?: boolean }) =>
     request<{ status: string; message: string; id: string; outstandingId: string | null; view: DeficitPeriodView }>(
       `/api/attendance/employee/${encodeURIComponent(employeeId)}/deficit-period/penalty`,
       { method: 'POST', body: JSON.stringify(data) },

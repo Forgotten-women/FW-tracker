@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, api } from '@/lib/api';
-import type { DeficitPeriod, DeficitPeriodView, DeficitPenaltyPreview, DeficitSettlementPreview } from '@/lib/types';
+import type { DeficitPeriod, DeficitPeriodView, DeficitPenaltyPreview, DeficitSettlementPreview, PenaltyOption } from '@/lib/types';
 import { Badge, Button } from '@/components/primitives';
 import { AlertTriangleIcon, ClockIcon, HistoryIcon, XIcon } from '@/components/icons';
 import { ReviewConfirm, type ReviewRow } from '@/components/ReviewConfirm';
@@ -109,7 +109,7 @@ export function DeficitCardModal({
   const [settlePreview, setSettlePreview] = useState<DeficitSettlementPreview | null>(null);
 
   // Penalty form
-  const [option, setOption] = useState<'NONE' | 'OPTION_1' | 'OPTION_2'>('NONE');
+  const [option, setOption] = useState<PenaltyOption>('NONE');
   const [penaltyPreview, setPenaltyPreview] = useState<DeficitPenaltyPreview | null>(null);
   const [alreadyApplied, setAlreadyApplied] = useState<{ penaltyType?: string; dateApplied?: string; approvedBy?: string } | null>(null);
 
@@ -393,7 +393,7 @@ export function DeficitCardModal({
                 <label key={o.option} className={`flex items-start gap-3 p-2.5 rounded-lg border cursor-pointer transition ${option === o.option ? 'border-brand bg-brand/10' : 'border-line-strong bg-raised hover:border-brand/50'}`}>
                   <input type="radio" name="penalty" checked={option === o.option} onChange={() => setOption(o.option)} className="mt-0.5" />
                   <div>
-                    <div className="font-semibold text-text">{o.option === 'NONE' ? 'No penalty' : o.option === 'OPTION_1' ? 'Option 1' : 'Option 2'}</div>
+                    <div className="font-semibold text-text">{o.option === 'NONE' ? 'No penalty' : `Option ${o.option.replace('OPTION_', '')}`}</div>
                     <div className="text-text-secondary">{o.label}</div>
                   </div>
                 </label>

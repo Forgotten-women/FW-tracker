@@ -1,3 +1,6 @@
+/** Deficit penalty choices HR can record once per period (see backend deficitPeriods PENALTY_OPTIONS). */
+export type PenaltyOption = 'NONE' | 'OPTION_1' | 'OPTION_2' | 'OPTION_3' | 'OPTION_4';
+
 // Wire types for the backend API.
 //
 // The previous dashboard indexed untyped JSON, so a server-side rename broke it
@@ -468,7 +471,7 @@ export interface DeficitSettlement {
 export interface DeficitPenalty {
   id: string;
   periodKey: string;
-  option: 'NONE' | 'OPTION_1' | 'OPTION_2';
+  option: PenaltyOption;
   label: string;
   alDays: number;
   payDays: number;
@@ -508,7 +511,7 @@ export interface DeficitPeriodView {
   period: DeficitPeriod;
   history: DeficitPeriod[];
   nextPeriodOpening: DeficitMinutes;
-  penaltyOptions: { option: 'NONE' | 'OPTION_1' | 'OPTION_2'; alDays: number; payDays: number; label: string }[];
+  penaltyOptions: { option: PenaltyOption; alDays: number; payDays: number; label: string }[];
   leaveBalance: { blocked: boolean; availableDays?: number; outstandingAdjustmentDays?: number } & ({ blocked: true } | { blocked: false; availableDays: number; outstandingAdjustmentDays: number }) | null;
 }
 
@@ -527,7 +530,7 @@ export interface DeficitSettlementPreview {
 
 export interface DeficitPenaltyPreview {
   period: { periodKey: string; label: string; total: DeficitMinutes; convertedDays: number; settled: DeficitPeriod['settled'] };
-  option: 'NONE' | 'OPTION_1' | 'OPTION_2';
+  option: PenaltyOption;
   label: string;
   alDays: number;
   payDays: number;

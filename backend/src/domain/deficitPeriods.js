@@ -39,6 +39,8 @@ const PENALTY_OPTIONS = {
   NONE: { alDays: 0, payDays: 0, label: 'No penalty' },
   OPTION_1: { alDays: 1, payDays: 1, label: '1 annual leave day + 1 day pay deduction' },
   OPTION_2: { alDays: 2, payDays: 0, label: '2 annual leave days, no pay deduction' },
+  OPTION_3: { alDays: 1, payDays: 0, label: '1 annual leave day, no pay deduction' },
+  OPTION_4: { alDays: 0, payDays: 1, label: '1 day pay deduction, no annual leave' },
 };
 
 class DeficitError extends Error {
@@ -398,7 +400,7 @@ async function settle({
 
 async function penaltyPreview({ employeeId, periodKey, option, nowMs = T.now() }) {
   const o = PENALTY_OPTIONS[option];
-  if (!o) throw new DeficitError('Choose No penalty, Option 1 or Option 2.', 'INVALID');
+  if (!o) throw new DeficitError('Choose No penalty or Option 1, 2, 3 or 4.', 'INVALID');
   const view = await periodView(employeeId, periodKey, nowMs);
   const existing = view.period.penalty;
   if (existing && existing.option !== 'NONE') {
