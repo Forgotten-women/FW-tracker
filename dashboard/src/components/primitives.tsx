@@ -140,7 +140,7 @@ export function Button({
     'relative inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors duration-150 active:translate-y-px disabled:opacity-45 disabled:cursor-not-allowed disabled:pointer-events-none cursor-pointer';
 
   const sizeClasses = {
-    sm: 'min-h-8 rounded-md px-2.5 py-1.5 text-xs',
+    sm: 'min-h-9 rounded-md px-2.5 py-1.5 text-xs',
     md: 'min-h-9 rounded-lg px-3.5 py-2 text-[13px]',
     lg: 'min-h-11 rounded-lg px-5 py-2.5 text-sm',
   }[size];

@@ -1472,7 +1472,7 @@ export function TeamPanel({
                           onClick={() => setCurrentPage(page)}
                           aria-label={`Page ${page}`}
                           aria-current={isActive ? 'page' : undefined}
-                          className={`h-7 min-w-[28px] rounded-lg px-2 font-mono text-xs font-bold transition cursor-pointer ${
+                          className={`h-9 min-w-9 rounded-lg px-2 font-mono text-xs font-bold transition cursor-pointer ${
                             isActive
                               ? 'bg-accent-gradient text-on-accent shadow-accent'
                               : 'border border-white/10 bg-slate-900/60 text-slate-400 hover:bg-slate-800 hover:text-white'
@@ -1568,19 +1568,19 @@ export function ActivityFeed({ movements }: { movements: Movement[] }) {
             return (
               <div
                 key={m.id}
-                className="flex min-w-0 items-start gap-3 overflow-hidden rounded-xl border border-white/5 bg-slate-900/50 p-3 transition-colors hover:bg-slate-900/80"
+                className="grid min-w-0 shrink-0 grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)_auto] items-center gap-x-3 rounded-xl border border-white/8 px-3 py-2.5 transition-colors hover:bg-white/5"
               >
                 <span
-                  className={`mt-0.5 shrink-0 max-w-[165px] truncate rounded-md px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wider ${style.bg} ${style.text}`}
+                  className={`block min-w-0 truncate rounded-md px-2 py-1 text-center text-[10px] font-semibold uppercase leading-none tracking-wide ${style.bg} ${style.text}`}
                   title={m.type}
                 >
-                  {m.type}
+                  {m.type.replace(/_/g, ' ')}
                 </span>
-                <div className="min-w-0 flex-1 overflow-hidden">
-                  <div className="truncate text-xs font-bold text-slate-200">{m.name}</div>
-                  <div className="truncate text-[11px] text-slate-400" title={m.details}>{m.details}</div>
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-semibold leading-snug text-slate-100" title={m.name}>{m.name}</div>
+                  <div className="truncate text-[11px] leading-snug text-slate-400" title={m.details}>{m.details}</div>
                 </div>
-                <span className="font-mono text-[11px] text-slate-400 shrink-0 whitespace-nowrap">{m.time}</span>
+                <span className="whitespace-nowrap text-right font-mono text-[11px] text-slate-400 tnum">{m.time}</span>
               </div>
             );
           })}

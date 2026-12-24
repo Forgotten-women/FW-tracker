@@ -639,8 +639,6 @@ export function EmployeeDetailDrawer({ employee, onClose, onOpenPairing, onRefre
           <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
             {/* Employee Hero Card */}
             <div className="glass-panel-elevated rounded-2xl p-5 relative overflow-hidden border border-white/12">
-              {/* Subtle ambient accent glow */}
-              <div className="absolute top-0 right-0 -mr-16 -mt-16 h-48 w-48 rounded-full bg-indigo-500/10 blur-3xl pointer-events-none" />
 
               {/* Top Section: Identity & Status Badge */}
               <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">

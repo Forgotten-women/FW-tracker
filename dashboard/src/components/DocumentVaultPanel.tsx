@@ -520,12 +520,12 @@ export default function DocumentVaultPanel() {
         <div className="space-y-5">
           {/* Employee Selector Bar */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-950/70 p-4 rounded-lg border border-slate-800">
-            <div className="flex items-center gap-3">
-              <label className="text-sm font-semibold text-slate-300">Selected Employee:</label>
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
+              <label className="whitespace-nowrap text-sm font-semibold text-slate-300">Selected Employee:</label>
               <select
                 value={selectedEmployeeId}
                 onChange={(e) => setSelectedEmployeeId(e.target.value)}
-                className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500 font-medium"
+                className="min-w-0 max-w-full flex-1 basis-60 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500 font-medium"
               >
                 {employees.map((emp) => (
                   <option key={emp.id} value={emp.id}>
@@ -536,7 +536,7 @@ export default function DocumentVaultPanel() {
             </div>
 
             {explorerKyc && (
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <span className="text-xs text-slate-400">KYC Progress:</span>
                 <div className="w-32 bg-slate-800 rounded-full h-2.5 overflow-hidden">
                   <div

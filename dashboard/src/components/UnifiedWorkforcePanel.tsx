@@ -363,8 +363,8 @@ export function UnifiedWorkforcePanel({
           {/* Right: Date Selector & CSV Export */}
           <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto justify-end">
             {/* Historical Date Picker */}
-            <div className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs text-slate-300">
-              <span className="text-slate-500">Date:</span>
+            <div className="flex min-h-10 items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs text-slate-300">
+              <span className="text-slate-400">Date:</span>
               <input
                 type="date"
                 value={selectedDate}
@@ -671,13 +671,13 @@ export function UnifiedWorkforcePanel({
                     {/* Quick Metrics Ribbon (First In, Last Seen, Break) */}
                     <div className="mt-3 grid grid-cols-4 gap-2 rounded-2xl bg-white/5 p-2.5 text-center border border-white/6">
                       <div>
-                        <div className="text-[9px] uppercase font-bold text-slate-500">First In</div>
+                        <div className="text-[10px] uppercase font-semibold text-slate-400">First In</div>
                         <div className="font-mono text-xs font-semibold text-slate-200 mt-0.5">
                           {day?.checkIn || e.firstCheckIn || '—'}
                         </div>
                       </div>
                       <div>
-                        <div className="text-[9px] uppercase font-bold text-slate-500">
+                        <div className="text-[10px] uppercase font-semibold text-slate-400">
                           {day?.checkedOut ? 'Out' : 'Last Seen'}
                         </div>
                         <div className="font-mono text-xs font-semibold text-slate-200 mt-0.5">
@@ -685,13 +685,13 @@ export function UnifiedWorkforcePanel({
                         </div>
                       </div>
                       <div>
-                        <div className="text-[9px] uppercase font-bold text-slate-500">Break</div>
+                        <div className="text-[10px] uppercase font-semibold text-slate-400">Break</div>
                         <div className="font-mono text-xs font-semibold text-amber-400 mt-0.5">
                           {day ? day.breakMinutes : (e.breakMinutes ?? 0)}m
                         </div>
                       </div>
                       <div>
-                        <div className="text-[9px] uppercase font-bold text-slate-500">Idle</div>
+                        <div className="text-[10px] uppercase font-semibold text-slate-400">Idle</div>
                         <div className="font-mono text-xs font-semibold text-slate-300 mt-0.5">
                           {day ? day.idleMinutes : 0}m
                         </div>
@@ -699,19 +699,19 @@ export function UnifiedWorkforcePanel({
                     </div>
 
                     {/* Workstation & App Telemetry Pill (Consolidated from Screenshot 3) */}
-                    <div className="mt-3 flex items-center justify-between pt-2 border-t border-white/6 text-[11px]">
-                      <div className="flex items-center gap-2 truncate">
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 pt-2 border-t border-white/6 text-[11px]">
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
                         {ws ? (
-                          <span className="inline-flex items-center gap-1 font-mono text-[10px] text-cyan-300 bg-cyan-500/10 px-2 py-0.5 rounded-md border border-cyan-500/20 truncate">
+                          <span className="inline-flex max-w-full min-w-0 items-center gap-1 font-mono text-[10px] text-cyan-300 bg-cyan-500/10 px-2 py-1 rounded-md border border-cyan-500/20 [&>span]:truncate">
                             <LaptopIcon />
                             <span>{ws.model || 'Laptop'}</span>
                             <span className="text-cyan-400/60 capitalize">({ws.status.toLowerCase()})</span>
                           </span>
                         ) : (
-                          <span className="text-[10px] text-slate-500">No workstation connected</span>
+                          <span className="text-[10px] text-slate-400">No workstation connected</span>
                         )}
                         {topApp && (
-                          <span className="hidden sm:inline-block font-mono text-[10px] text-slate-400 truncate">
+                          <span className="inline-block max-w-full font-mono text-[10px] text-slate-400 truncate">
                             App: <strong className="text-slate-300">{topApp.appName}</strong>
                           </span>
                         )}
