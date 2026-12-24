@@ -972,7 +972,7 @@ export function EmployeeDetailDrawer({ employee, onClose, onOpenPairing, onRefre
               <button
                 type="button"
                 onClick={() => setActiveTab('sessions')}
-                className={`pb-2.5 px-3 text-xs font-bold border-b-2 transition-all cursor-pointer whitespace-nowrap ${
+                className={`pb-2.5 px-3 text-xs font-bold border-b-2 transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
                   activeTab === 'sessions'
                     ? 'border-indigo-500 text-white'
                     : 'border-transparent text-slate-400 hover:text-slate-200'
@@ -1021,7 +1021,7 @@ export function EmployeeDetailDrawer({ employee, onClose, onOpenPairing, onRefre
               <button
                 type="button"
                 onClick={() => setActiveTab('policy')}
-                className={`pb-2.5 px-3 text-xs font-bold border-b-2 transition-all cursor-pointer whitespace-nowrap ${
+                className={`pb-2.5 px-3 text-xs font-bold border-b-2 transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
                   activeTab === 'policy'
                     ? 'border-indigo-500 text-white'
                     : 'border-transparent text-slate-400 hover:text-slate-200'
