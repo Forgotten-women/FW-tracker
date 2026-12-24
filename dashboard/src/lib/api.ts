@@ -458,10 +458,78 @@ export const api = {
     }),
 
   // Renew the current contract; contractEndDate null = open-ended (no end date).
-  renewContract: (employeeId: string, contractEndDate: string | null, reason: string) =>
-    request<{ status: string; contract: { contractStartDate: string; contractEndDate: string | null } }>(
+  renewContract: (
+    employeeId: string,
+    contractEndDate: string | null,
+    reason: string,
+    extra?: {
+      employmentType?: string | null;
+      noticePeriodDays?: number | null;
+      probationReviewDate?: string | null;
+    },
+  ) =>
+    request<{
+      status: string;
+      contract: {
+        contractStartDate: string;
+        contractEndDate: string | null;
+        employmentType?: string | null;
+        noticePeriodDays?: number | null;
+        probationReviewDate?: string | null;
+      };
+    }>(
       `/api/people/employee/${encodeURIComponent(employeeId)}/renew-contract`,
-      { method: 'POST', body: JSON.stringify({ contractEndDate, reason }) },
+      {
+        method: 'POST',
+        body: JSON.stringify({ contractEndDate, reason, ...(extra || {}) }),
+      },
+    ),
+
+  decideProbation: (
+    employeeId: string,
+    payload: {
+      action: 'CONFIRM' | 'EXTEND';
+      newReviewDate?: string | null;
+      employmentType?: string;
+      noticePeriodDays?: number | null;
+      updateContractEnd?: boolean;
+      contractEndDate?: string | null;
+      reason: string;
+      approvedBy?: string | null;
+    },
+  ) =>
+    request<{
+      status: string;
+      action: 'CONFIRM' | 'EXTEND';
+      message: string;
+      probationReviewDate?: string | null;
+      probationOutcome?: string | null;
+      employmentStatus?: string;
+      employmentType?: string;
+    }>(
+      `/api/people/employee/${encodeURIComponent(employeeId)}/probation`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+
+  completeHrReview: (reviewId: string, payload: { outcome: string; notes?: string | null }) =>
+    request<{ status: string; reviewId: string }>(
+      `/api/hr/reviews/${encodeURIComponent(reviewId)}/complete`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+
+  rescheduleHrReview: (reviewId: string, payload: { dueDate: string; notes?: string | null }) =>
+    request<{ status: string; reviewId: string; dueDate: string }>(
+      `/api/hr/reviews/${encodeURIComponent(reviewId)}/reschedule`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+
+  manageDocumentExpiry: (
+    documentId: string,
+    payload: { action: 'EXTEND' | 'ARCHIVE'; expiryDate?: string | null; note: string },
+  ) =>
+    request<{ status: string; documentId: string; expiryDate?: string | null; archived?: boolean }>(
+      `/api/hr/documents/${encodeURIComponent(documentId)}/expiry`,
+      { method: 'POST', body: JSON.stringify(payload) },
     ),
 
   exportCsv: async (from: string, to: string) => {

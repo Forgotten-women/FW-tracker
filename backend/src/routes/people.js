@@ -187,7 +187,7 @@ router.post('/employee/:employeeId/employment',
     }
   });
 
-// Renew the current contract (new end date, or none for open-ended).
+// Renew the current contract (new end date, or none for open-ended, plus optional term/probation updates).
 router.post('/employee/:employeeId/renew-contract',
   requireUserOrAdminKey('employee.write'), requireEmployeeAccess(),
   async (req, res) => {
@@ -195,10 +195,36 @@ router.post('/employee/:employeeId/renew-contract',
       const r = await people.renewContract({
         employeeId: req.params.employeeId,
         contractEndDate: req.body?.contractEndDate || null,
+        employmentType: req.body?.employmentType || null,
+        noticePeriodDays: req.body?.noticePeriodDays,
+        probationReviewDate: req.body?.probationReviewDate || undefined,
         reason: req.body?.reason,
         actor: req.auth.actor,
       });
       res.json({ status: 'SUCCESS', contract: r });
+    } catch (err) {
+      res.status(400).json({ status: 'ERROR', message: err.message });
+    }
+  });
+
+// Decide probation (CONFIRM permanent employment or EXTEND probation review date).
+router.post('/employee/:employeeId/probation',
+  requireUserOrAdminKey('employee.write'), requireEmployeeAccess(),
+  async (req, res) => {
+    try {
+      const r = await people.decideProbation({
+        employeeId: req.params.employeeId,
+        action: req.body?.action,
+        newReviewDate: req.body?.newReviewDate || null,
+        employmentType: req.body?.employmentType || 'Permanent',
+        noticePeriodDays: req.body?.noticePeriodDays,
+        updateContractEnd: Boolean(req.body?.updateContractEnd),
+        contractEndDate: req.body?.contractEndDate || null,
+        reason: req.body?.reason,
+        approvedBy: req.body?.approvedBy || null,
+        actor: req.auth.actor,
+      });
+      res.json({ status: 'SUCCESS', ...r });
     } catch (err) {
       res.status(400).json({ status: 'ERROR', message: err.message });
     }

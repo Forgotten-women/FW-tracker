@@ -34,14 +34,16 @@ function severityFor(days) {
 }
 
 const selectCurrentEmployment = db.prepare(`
-  SELECT er.*, e.name AS employee_name, e.active
+  SELECT er.*, e.name AS employee_name, e.employee_number, e.role AS employee_role,
+         e.employment_status, e.active
   FROM employment_records er
   JOIN employees e ON e.id = er.employee_id
   WHERE er.effective_to IS NULL AND e.active = 1
 `);
 
 const selectExpiringDocuments = db.prepare(`
-  SELECT d.*, e.name AS employee_name, dt.name AS type_name, dt.confidentiality
+  SELECT d.*, e.name AS employee_name, e.employee_number, e.role AS employee_role,
+         e.employment_status, dt.name AS type_name, dt.confidentiality
   FROM employee_documents d
   JOIN employees e ON e.id = d.employee_id
   JOIN document_types dt ON dt.id = d.document_type_id
@@ -49,7 +51,8 @@ const selectExpiringDocuments = db.prepare(`
 `);
 
 const selectDueReviews = db.prepare(`
-  SELECT r.*, e.name AS employee_name
+  SELECT r.*, e.name AS employee_name, e.employee_number, e.role AS employee_role,
+         e.employment_status
   FROM performance_reviews r
   JOIN employees e ON e.id = r.employee_id
   WHERE r.status IN ('SCHEDULED', 'IN_PROGRESS') AND e.active = 1
@@ -74,6 +77,20 @@ async function currentAlerts(today = T.dateKey()) {
   };
 
   for (const er of await selectCurrentEmployment.all()) {
+    const empMeta = {
+      targetId: er.id,
+      employeeNumber: er.employee_number || null,
+      employeeRole: er.job_title || er.employee_role || null,
+      employmentType: er.employment_type || null,
+      employmentStatus: er.employment_status || null,
+      startDate: er.start_date || null,
+      probationStartDate: er.probation_start_date || null,
+      probationReviewDate: er.probation_review_date || null,
+      contractStartDate: er.contract_start_date || null,
+      contractEndDate: er.contract_end_date || null,
+      noticePeriodDays: er.notice_period_days != null ? Number(er.notice_period_days) : null,
+    };
+
     if (er.contract_end_date) {
       const d = daysUntil(er.contract_end_date, today);
       if (d <= A.contractExpiryDays) {
@@ -86,6 +103,7 @@ async function currentAlerts(today = T.dateKey()) {
           date: er.contract_end_date,
           title: 'Contract expiring',
           detail: `Contract ends ${er.contract_end_date}`,
+          ...empMeta,
         });
       }
     }
@@ -104,6 +122,7 @@ async function currentAlerts(today = T.dateKey()) {
           date: er.probation_review_date,
           title: 'Probation review due',
           detail: `Probation review due ${er.probation_review_date}`,
+          ...empMeta,
         });
       }
     }
@@ -115,12 +134,18 @@ async function currentAlerts(today = T.dateKey()) {
       push({
         type: 'DOCUMENT_EXPIRY',
         key: `document:${doc.id}`,
+        targetId: doc.id,
         value: doc.expiry_date,
         employeeId: doc.employee_id,
         employeeName: doc.employee_name,
+        employeeNumber: doc.employee_number || null,
+        employeeRole: doc.employee_role || null,
+        employmentStatus: doc.employment_status || null,
         date: doc.expiry_date,
         title: `${doc.type_name} expiring`,
         detail: `${doc.title} expires ${doc.expiry_date}`,
+        documentTitle: doc.title,
+        documentType: doc.type_name,
         confidentiality: doc.confidentiality,
       });
     }
@@ -132,12 +157,18 @@ async function currentAlerts(today = T.dateKey()) {
       push({
         type: 'PERFORMANCE_REVIEW',
         key: `review:${r.id}`,
+        targetId: r.id,
         value: r.due_date,
         employeeId: r.employee_id,
         employeeName: r.employee_name,
+        employeeNumber: r.employee_number || null,
+        employeeRole: r.employee_role || null,
+        employmentStatus: r.employment_status || null,
         date: r.due_date,
         title: 'Performance review due',
         detail: `${r.review_type} review due ${r.due_date}`,
+        reviewType: r.review_type,
+        reviewNotes: r.notes || null,
       });
     }
   }
@@ -309,7 +340,82 @@ async function reviewsFor(employeeId) {
   }));
 }
 
+async function rescheduleReview({ reviewId, dueDate, notes = null, actor }) {
+  const review = await db.prepare('SELECT * FROM performance_reviews WHERE id = ?').get(reviewId);
+  if (!review) throw new Error('No such review.');
+  if (review.status === 'COMPLETED') throw new Error('This review is already completed.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dueDate || ''))) {
+    throw new Error('dueDate must be YYYY-MM-DD.');
+  }
+
+  const nextNotes = notes && String(notes).trim()
+    ? (review.notes ? `${review.notes}\n[Rescheduled]: ${String(notes).trim()}` : String(notes).trim())
+    : review.notes;
+
+  await tx(async () => {
+    await db.prepare('UPDATE performance_reviews SET due_date = ?, notes = ? WHERE id = ?')
+      .run(dueDate, nextNotes || null, reviewId);
+    await db.prepare('DELETE FROM alert_dismissals WHERE alert_key = ?')
+      .run(`review:${reviewId}`);
+    await audit({
+      actor, action: 'REVIEW_RESCHEDULED',
+      targetType: 'employee', targetId: review.employee_id,
+      before: { reviewId, dueDate: review.due_date },
+      after: { reviewId, dueDate },
+      note: notes && String(notes).trim() ? String(notes).trim() : null,
+    });
+  });
+
+  return { reviewId, dueDate, status: review.status };
+}
+
+async function manageDocumentExpiry({ documentId, action = 'EXTEND', expiryDate = null, note = null, actor }) {
+  const doc = await db.prepare('SELECT * FROM employee_documents WHERE id = ?').get(documentId);
+  if (!doc) throw new Error('No such document.');
+  const cleanNote = note && String(note).trim() ? String(note).trim() : null;
+  if (!cleanNote) throw new Error('A reason or note is required.');
+
+  const act = String(action || 'EXTEND').toUpperCase();
+  if (act === 'ARCHIVE') {
+    const nowMs = T.now();
+    await tx(async () => {
+      await db.prepare('UPDATE employee_documents SET archived_at = ? WHERE id = ?')
+        .run(nowMs, documentId);
+      await db.prepare('DELETE FROM alert_dismissals WHERE alert_key = ?')
+        .run(`document:${documentId}`);
+      await audit({
+        actor, action: 'DOCUMENT_ARCHIVED',
+        targetType: 'employee', targetId: doc.employee_id,
+        before: { documentId, title: doc.title, expiryDate: doc.expiry_date },
+        after: { documentId, archivedAt: nowMs },
+        note: cleanNote,
+      });
+    });
+    return { documentId, archived: true };
+  }
+
+  if (expiryDate && !/^\d{4}-\d{2}-\d{2}$/.test(String(expiryDate))) {
+    throw new Error('expiryDate must be YYYY-MM-DD, or empty for no expiry date.');
+  }
+
+  await tx(async () => {
+    await db.prepare('UPDATE employee_documents SET expiry_date = ? WHERE id = ?')
+      .run(expiryDate || null, documentId);
+    await db.prepare('DELETE FROM alert_dismissals WHERE alert_key = ?')
+      .run(`document:${documentId}`);
+    await audit({
+      actor, action: 'DOCUMENT_EXPIRY_UPDATED',
+      targetType: 'employee', targetId: doc.employee_id,
+      before: { documentId, title: doc.title, expiryDate: doc.expiry_date },
+      after: { documentId, expiryDate: expiryDate || null },
+      note: cleanNote,
+    });
+  });
+
+  return { documentId, expiryDate: expiryDate || null };
+}
+
 module.exports = {
   currentAlerts, summarise, dismissAlert, notifyHr, daysUntil, severityFor,
-  scheduleReview, recordReviewOutcome, reviewsFor,
+  scheduleReview, recordReviewOutcome, rescheduleReview, manageDocumentExpiry, reviewsFor,
 };

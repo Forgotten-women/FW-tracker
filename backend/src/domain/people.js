@@ -192,9 +192,28 @@ async function setEmployment({
  * dates. Payroll reads contract_end_date as the last working day, so an
  * expired contract stops pay: renewing is what keeps someone on payroll.
  */
-async function renewContract({ employeeId, contractEndDate = null, reason, actor }) {
+const ALLOWED_TERM_TYPES = [
+  'Permanent', 'Full-time', 'Part-time', 'Fixed-term',
+  'Probationary', 'Temporary', 'Contractor', 'Volunteer',
+];
+
+async function renewContract({
+  employeeId,
+  contractEndDate = null,
+  employmentType = null,
+  noticePeriodDays = undefined,
+  probationReviewDate = undefined,
+  reason,
+  actor,
+}) {
   if (!reason || !String(reason).trim()) throw new Error('A reason is required for a contract renewal.');
   if (contractEndDate && !DATE_RE.test(String(contractEndDate))) throw new Error('contractEndDate must be YYYY-MM-DD, or empty for no end date.');
+  if (employmentType && !ALLOWED_TERM_TYPES.includes(employmentType)) {
+    throw new Error(`employmentType must be one of ${ALLOWED_TERM_TYPES.join(', ')}.`);
+  }
+  if (probationReviewDate && !DATE_RE.test(String(probationReviewDate))) {
+    throw new Error('probationReviewDate must be YYYY-MM-DD.');
+  }
   const er = await db.prepare('SELECT * FROM employment_records WHERE employee_id = ? AND effective_to IS NULL').get(employeeId);
   if (!er) throw new Error('This employee has no current employment terms.');
   if (contractEndDate && er.contract_end_date && contractEndDate <= er.contract_end_date) {
@@ -203,18 +222,213 @@ async function renewContract({ employeeId, contractEndDate = null, reason, actor
   const today = T.dateKey();
   // The renewed contract starts the day after the old one ends (or today, if it had no end).
   const contractStartDate = er.contract_end_date ? T.dateKey(T.endOfDay(er.contract_end_date)) : today;
+  const nextType = employmentType || er.employment_type;
+  const nextNotice = noticePeriodDays !== undefined && noticePeriodDays !== null && noticePeriodDays !== ''
+    ? Math.max(0, parseInt(noticePeriodDays, 10) || 0)
+    : er.notice_period_days;
+  const addProbation = Boolean(probationReviewDate);
+
   await tx(async () => {
-    await db.prepare('UPDATE employment_records SET contract_start_date = ?, contract_end_date = ? WHERE id = ?')
-      .run(contractStartDate, contractEndDate || null, er.id);
+    if (addProbation) {
+      await db.prepare(`
+        UPDATE employment_records
+        SET contract_start_date = ?, contract_end_date = ?, employment_type = ?,
+            notice_period_days = ?, probation_start_date = COALESCE(probation_start_date, ?),
+            probation_review_date = ?, probation_outcome = NULL
+        WHERE id = ?
+      `).run(contractStartDate, contractEndDate || null, nextType, nextNotice, today, probationReviewDate, er.id);
+      await db.prepare('DELETE FROM alert_dismissals WHERE alert_key = ?').run(`probation:${er.id}`);
+    } else {
+      await db.prepare(`
+        UPDATE employment_records
+        SET contract_start_date = ?, contract_end_date = ?, employment_type = ?, notice_period_days = ?
+        WHERE id = ?
+      `).run(contractStartDate, contractEndDate || null, nextType, nextNotice, er.id);
+    }
+    await db.prepare('DELETE FROM alert_dismissals WHERE alert_key = ?').run(`contract:${er.id}`);
     await audit({
       actor, action: 'CONTRACT_RENEWED', targetType: 'employee', targetId: employeeId,
-      before: { contractStartDate: er.contract_start_date, contractEndDate: er.contract_end_date },
-      after: { contractStartDate, contractEndDate: contractEndDate || null },
+      before: {
+        contractStartDate: er.contract_start_date,
+        contractEndDate: er.contract_end_date,
+        employmentType: er.employment_type,
+        noticePeriodDays: er.notice_period_days,
+      },
+      after: {
+        contractStartDate,
+        contractEndDate: contractEndDate || null,
+        employmentType: nextType,
+        noticePeriodDays: nextNotice,
+        ...(addProbation ? { probationReviewDate } : {}),
+      },
       note: String(reason).trim(),
     });
   });
   try { await require('./payroll').invalidatePayrollCache(); } catch (_) {}
-  return { employeeId, contractStartDate, contractEndDate: contractEndDate || null };
+  return {
+    employeeId,
+    contractStartDate,
+    contractEndDate: contractEndDate || null,
+    employmentType: nextType,
+    noticePeriodDays: nextNotice,
+    probationReviewDate: addProbation ? probationReviewDate : er.probation_review_date,
+  };
+}
+
+/**
+ * Confirms (passes) or extends an employee's probation period on their active
+ * employment record, updating employment_status_history and audit logs cleanly.
+ */
+async function decideProbation({
+  employeeId,
+  action,
+  newReviewDate = null,
+  employmentType = 'Permanent',
+  noticePeriodDays = undefined,
+  updateContractEnd = false,
+  contractEndDate = null,
+  reason,
+  approvedBy = null,
+  actor,
+}) {
+  const act = String(action || '').toUpperCase();
+  if (!['CONFIRM', 'EXTEND'].includes(act)) {
+    throw new Error("action must be 'CONFIRM' or 'EXTEND'.");
+  }
+  if (!reason || !String(reason).trim()) {
+    throw new Error('A reason is required for a probation decision.');
+  }
+  const emp = await db.prepare('SELECT * FROM employees WHERE id = ?').get(employeeId);
+  if (!emp) throw new Error('No such employee.');
+  const er = await db.prepare('SELECT * FROM employment_records WHERE employee_id = ? AND effective_to IS NULL').get(employeeId);
+  if (!er) throw new Error('This employee has no current employment terms.');
+
+  if (updateContractEnd && contractEndDate && !DATE_RE.test(String(contractEndDate))) {
+    throw new Error('contractEndDate must be YYYY-MM-DD, or empty for no end date.');
+  }
+
+  const nowMs = T.now();
+  const today = T.dateKey(nowMs);
+  const note = String(reason).trim() + (approvedBy && String(approvedBy).trim() ? ` (approved by ${String(approvedBy).trim()})` : '');
+
+  if (act === 'EXTEND') {
+    if (!DATE_RE.test(String(newReviewDate || ''))) {
+      throw new Error('newReviewDate must be YYYY-MM-DD.');
+    }
+    if (er.probation_review_date && newReviewDate <= er.probation_review_date) {
+      throw new Error(`The extended probation review date must be after the current review date (${er.probation_review_date}).`);
+    }
+    const nextContractEnd = updateContractEnd ? (contractEndDate || null) : er.contract_end_date;
+
+    await tx(async () => {
+      await db.prepare(`
+        UPDATE employment_records
+        SET probation_review_date = ?, probation_outcome = NULL,
+            employment_type = 'Probationary', contract_end_date = ?
+        WHERE id = ?
+      `).run(newReviewDate, nextContractEnd, er.id);
+
+      await db.prepare('UPDATE employees SET employment_status = ?, updated_at = ? WHERE id = ?')
+        .run('Probation extended', nowMs, employeeId);
+
+      await db.prepare(`
+        INSERT INTO employment_status_history (employee_id, from_status, to_status, effective_date, reason, changed_at, changed_by)
+        VALUES (?,?,?,?,?,?,?)
+      `).run(employeeId, emp.employment_status, 'Probation extended', today, note, nowMs, actor);
+
+      await db.prepare('DELETE FROM alert_dismissals WHERE alert_key = ?').run(`probation:${er.id}`);
+
+      await audit({
+        actor, action: 'PROBATION_EXTENDED', targetType: 'employee', targetId: employeeId,
+        before: {
+          probationReviewDate: er.probation_review_date,
+          probationOutcome: er.probation_outcome,
+          employmentStatus: emp.employment_status,
+          contractEndDate: er.contract_end_date,
+        },
+        after: {
+          probationReviewDate: newReviewDate,
+          employmentStatus: 'Probation extended',
+          contractEndDate: nextContractEnd,
+          approvedBy: approvedBy || null,
+        },
+        note,
+      });
+    });
+
+    try { require('../lib/swrCache').invalidate('liveBoard'); } catch (_) {}
+    return {
+      employeeId,
+      action: 'EXTEND',
+      probationReviewDate: newReviewDate,
+      employmentStatus: 'Probation extended',
+      contractEndDate: nextContractEnd,
+      message: `Probation extended to ${newReviewDate}.`,
+    };
+  }
+
+  // CONFIRM (pass probation -> active employee)
+  const nextType = employmentType && ALLOWED_TERM_TYPES.includes(employmentType)
+    ? employmentType
+    : 'Permanent';
+  const nextNotice = noticePeriodDays !== undefined && noticePeriodDays !== null && noticePeriodDays !== ''
+    ? Math.max(0, parseInt(noticePeriodDays, 10) || 0)
+    : (er.notice_period_days != null && Number(er.notice_period_days) >= 30 ? Number(er.notice_period_days) : 30);
+  const nextContractEnd = updateContractEnd ? (contractEndDate || null) : er.contract_end_date;
+
+  await tx(async () => {
+    await db.prepare(`
+      UPDATE employment_records
+      SET probation_outcome = 'Confirmed', employment_type = ?,
+          notice_period_days = ?, contract_end_date = ?
+      WHERE id = ?
+    `).run(nextType, nextNotice, nextContractEnd, er.id);
+
+    await db.prepare('UPDATE employees SET employment_status = ?, updated_at = ? WHERE id = ?')
+      .run('Active', nowMs, employeeId);
+
+    await db.prepare(`
+      INSERT INTO employment_status_history (employee_id, from_status, to_status, effective_date, reason, changed_at, changed_by)
+      VALUES (?,?,?,?,?,?,?)
+    `).run(employeeId, emp.employment_status, 'Active', today, `Probation confirmed: ${note}`, nowMs, actor);
+
+    await db.prepare('DELETE FROM alert_dismissals WHERE alert_key = ?').run(`probation:${er.id}`);
+
+    await audit({
+      actor, action: 'PROBATION_CONFIRMED', targetType: 'employee', targetId: employeeId,
+      before: {
+        probationReviewDate: er.probation_review_date,
+        probationOutcome: er.probation_outcome,
+        employmentType: er.employment_type,
+        noticePeriodDays: er.notice_period_days,
+        employmentStatus: emp.employment_status,
+        contractEndDate: er.contract_end_date,
+      },
+      after: {
+        probationOutcome: 'Confirmed',
+        employmentType: nextType,
+        noticePeriodDays: nextNotice,
+        employmentStatus: 'Active',
+        contractEndDate: nextContractEnd,
+        approvedBy: approvedBy || null,
+      },
+      note,
+    });
+  });
+
+  try { require('../lib/swrCache').invalidate('liveBoard'); } catch (_) {}
+  try { await require('./payroll').invalidatePayrollCache(employeeId); } catch (_) {}
+
+  return {
+    employeeId,
+    action: 'CONFIRM',
+    probationOutcome: 'Confirmed',
+    employmentType: nextType,
+    noticePeriodDays: nextNotice,
+    employmentStatus: 'Active',
+    contractEndDate: nextContractEnd,
+    message: `Probation confirmed — ${emp.name} is now an Active (${nextType}) employee.`,
+  };
 }
 
 async function currentEmployment(employeeId) {
@@ -833,7 +1047,7 @@ async function unpairEmployeeDevices({ employeeId, actor }) {
 module.exports = {
   createOffice, listOffices, createDepartment, listDepartments,
   assignManager, endManagerAssignment,
-  setEmployment, renewContract, currentEmployment, employmentHistory,
+  setEmployment, renewContract, decideProbation, currentEmployment, employmentHistory,
   setStatus, applyScheduledFormerEmployees, listFormerEmployees, isFormerStatus, FORMER, setPersonal, setBank, addEmergencyContact,
   updateEmergencyContact, deleteEmergencyContact,
   profile, myEmployeeProfile, nextEmployeeNumber, unpairEmployeeDevices,

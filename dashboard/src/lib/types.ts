@@ -211,10 +211,26 @@ export type AlertSeverity = 'overdue' | 'urgent' | 'warning';
 export interface HrAlert {
   type: AlertType;
   key: string;
+  targetId?: string | null;
   /** The date the alert is about; a dismissal only holds while this is unchanged. */
   value: string;
   employeeId: string;
   employeeName: string;
+  employeeNumber?: string | null;
+  employeeRole?: string | null;
+  employmentType?: string | null;
+  employmentStatus?: string | null;
+  startDate?: string | null;
+  probationStartDate?: string | null;
+  probationReviewDate?: string | null;
+  contractStartDate?: string | null;
+  contractEndDate?: string | null;
+  noticePeriodDays?: number | null;
+  documentTitle?: string | null;
+  documentType?: string | null;
+  confidentiality?: string | null;
+  reviewType?: string | null;
+  reviewNotes?: string | null;
   date: string;
   daysUntil: number;
   severity: AlertSeverity;
