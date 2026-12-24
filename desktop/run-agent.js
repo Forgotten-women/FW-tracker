@@ -48,8 +48,9 @@ function loadConfig() {
       const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
       if (process.env.BACKEND_URL) {
         cfg.serverUrl = process.env.BACKEND_URL.replace(/\/+$/, '');
-      } else if (!cfg.serverUrl || cfg.serverUrl.includes('127.0.0.1') || cfg.serverUrl.includes('localhost') || cfg.serverUrl.includes('192.168.')) {
-        cfg.serverUrl = 'https://backend-ten-lyart-57.vercel.app';
+      } else if (!cfg.serverUrl || cfg.serverUrl.includes('127.0.0.1') || cfg.serverUrl.includes('localhost') || cfg.serverUrl.includes('192.168.') || cfg.serverUrl.includes('vercel.app')) {
+        // The backend left Vercel for its own server: a saved Vercel address moves over too.
+        cfg.serverUrl = 'https://api.fwtracker.tech';
         saveConfig(cfg);
       }
       return cfg;
@@ -698,7 +699,7 @@ function startMiniAppServer(port = MINI_APP_PORT) {
             return res.end(JSON.stringify({ status: 'ERROR', message: 'Enrollment code is required.' }));
           }
 
-          const cleanUrl = (serverUrl || 'https://backend-ten-lyart-57.vercel.app').trim().replace(/\/+$/, '');
+          const cleanUrl = (serverUrl || 'https://api.fwtracker.tech').trim().replace(/\/+$/, '');
           const enrollRes = await fetch(`${cleanUrl}/api/enroll`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -897,7 +898,7 @@ async function promptEnrollmentCli() {
   console.log('  Office Tracker - Desktop Workstation Agent');
   console.log('=============================================\n');
 
-  const defaultUrl = 'https://backend-ten-lyart-57.vercel.app';
+  const defaultUrl = 'https://api.fwtracker.tech';
   let serverUrl = await ask(`Enter Backend Server URL [${defaultUrl}]: `);
   serverUrl = (serverUrl.trim() || defaultUrl).replace(/\/+$/, '');
 

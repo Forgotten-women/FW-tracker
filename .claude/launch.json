@@ -5,7 +5,7 @@
       "name": "dashboard",
       "runtimeExecutable": "node",
       "runtimeArgs": ["dashboard/node_modules/next/dist/bin/next", "dev", "dashboard", "-p", "3100"],
-      "env": { "API_ORIGIN": "https://backend-ten-lyart-57.vercel.app" },
+      "env": { "API_ORIGIN": "https://api.fwtracker.tech" },
       "port": 3100
     },
     {
