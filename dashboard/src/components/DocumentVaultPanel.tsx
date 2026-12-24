@@ -247,14 +247,14 @@ export default function DocumentVaultPanel() {
   };
 
   return (
-    <section className="bg-slate-900 border border-slate-800 rounded-xl p-6 text-white shadow-xl space-y-6">
+    <section className="glass-panel rounded-2xl p-4 sm:p-5 text-white space-y-6">
       {/* Header & KPI Summary */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800 pb-5">
         <div>
-          <div className="flex items-center gap-3">
-            <FolderIcon className="h-6 w-6 shrink-0" />
-            <h2 className="text-xl font-bold text-slate-100">Document Vault & Staff KYC Repository</h2>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800/60">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <FolderIcon className="h-5 w-5 shrink-0" />
+            <h2 className="min-w-0 text-lg font-semibold text-slate-100">Document Vault & Staff KYC Repository</h2>
+            <span className="whitespace-nowrap px-2 py-1 rounded-md text-xs font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800/60">
               <CloudIcon className="inline-block h-3.5 w-3.5" /> Supabase Cloud Storage
             </span>
           </div>
@@ -311,7 +311,7 @@ export default function DocumentVaultPanel() {
       </div>
 
       {/* Navigation Tabs */}
-      <div className="flex gap-2 border-b border-slate-800 pb-2">
+      <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-2">
         <button
           onClick={() => setActiveTab('queue')}
           className={`px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 ${

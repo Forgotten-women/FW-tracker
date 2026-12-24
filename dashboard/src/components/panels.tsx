@@ -82,12 +82,12 @@ export function Header({
   }, [tz]);
 
   return (
-    <header className="glass-panel rounded-2xl px-4 py-3 sm:px-5">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <header className="px-4 py-3 sm:px-6">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
         {/* Brand & Location */}
-        <div className="flex items-center gap-3.5">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-accent-gradient text-on-accent shadow-accent">
-            <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <div className="flex min-w-0 flex-1 basis-64 items-center gap-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent-gradient text-on-accent">
+            <svg className="h-[18px] w-[18px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
               <path
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -96,17 +96,17 @@ export function Header({
               />
             </svg>
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-base font-extrabold tracking-tight text-white">
+          <div className="min-w-0">
+            <div className="flex min-w-0 items-center gap-2">
+              <h1 className="truncate text-[15px] font-semibold leading-tight tracking-tight text-white">
                 {summary?.officeConfig.officeName ?? 'Office Tracker'}
               </h1>
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-400 border border-emerald-500/20">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-1 text-[10px] font-medium leading-none text-emerald-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                 Live Engine
               </span>
             </div>
-            <p className="text-xs text-slate-400">
+            <p className="truncate text-xs text-slate-400">
               {summary
                 ? `${summary.officeConfig.networks.join(' · ')} — ${summary.officeConfig.gracePeriod} grace window`
                 : 'Connecting to office presence engine…'}
@@ -115,16 +115,16 @@ export function Header({
         </div>
 
         {/* Global Stats Clock & Actions */}
-        <div className="flex items-center gap-3.5">
-          {/* Time & Timezone Pill */}
-          <div className="hidden sm:flex items-center gap-2.5 rounded-xl border border-white/10 bg-white/5 px-3.5 py-1.5">
-            <div className="text-right">
-              <div className="font-mono text-xs font-bold text-slate-200 tnum">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {/* Time & Timezone */}
+          <div className="hidden h-10 items-center gap-2.5 rounded-lg border border-white/10 px-3 sm:flex">
+            <div className="text-right leading-tight">
+              <div className="font-mono text-xs font-medium text-slate-100 tnum">
                 {clock || '--:--:--'}
               </div>
-              <div className="text-[10px] text-slate-400">{date}</div>
+              <div className="text-[11px] text-slate-400">{date}</div>
             </div>
-            <span className="rounded-md bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-bold text-indigo-300">
+            <span className="rounded bg-white/8 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
               {tz}
             </span>
           </div>
@@ -138,9 +138,9 @@ export function Header({
               onClick={onOpenNotifications}
               title="Notifications & Requests"
               aria-label="Notifications"
-              className="glass-panel relative flex h-10 w-10 items-center justify-center rounded-xl text-slate-200 hover:text-white transition active:scale-95 cursor-pointer"
+              className="relative flex h-10 w-10 items-center justify-center rounded-lg border border-white/12 text-slate-200 transition-colors hover:bg-white/8 hover:text-white cursor-pointer"
             >
-              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                 <path
                   strokeLinecap="round"
                   strokeLinejoin="round"
@@ -149,24 +149,20 @@ export function Header({
                 />
               </svg>
               {unreadNotificationsCount > 0 && (
-                <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-on-accent shadow-md ring-2 ring-ink animate-pulse">
+                <span className="absolute -top-1.5 -right-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-semibold text-on-accent ring-2 ring-ink">
                   {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
                 </span>
               )}
             </button>
           )}
 
-          {/* Live Status Pill */}
-          <Badge
-            tone={connection === 'live' ? 'ok' : 'muted'}
-            dot
-            size="md"
-          >
+          {/* Live Status */}
+          <Badge tone={connection === 'live' ? 'ok' : 'muted'} dot size="md" className="h-10 px-3">
             {connection === 'live' ? 'SSE Sync Live' : connection}
           </Badge>
 
           {userLabel && (
-            <span className="hidden max-w-[14rem] truncate text-xs font-medium text-slate-300 md:inline" title={userLabel}>
+            <span className="hidden max-w-[14rem] truncate text-xs font-medium text-slate-300 lg:inline" title={userLabel}>
               {userLabel}
             </span>
           )}
@@ -174,11 +170,12 @@ export function Header({
           {/* Sign out */}
           <Button
             variant="secondary"
-            size="sm"
+            size="md"
             onClick={onLock}
             title="Sign out of the dashboard"
+            className="h-10"
             icon={
-              <svg className="h-3.5 w-3.5 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <svg className="h-3.5 w-3.5 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
               </svg>
             }
@@ -198,11 +195,11 @@ export function WarningBar({ summary }: { summary: DashboardSummary }) {
   const { bssidVerification, bssidListed } = summary.officeConfig;
   if (bssidVerification === 'enforced') return null;
 
-  const code = 'rounded-md bg-black/40 px-1.5 py-0.5 font-mono text-amber-200 border border-amber-500/20';
+  const code = 'rounded bg-white/10 px-1.5 py-0.5 font-mono text-[11px] text-amber-100 border border-amber-500/20 whitespace-nowrap';
 
   if (bssidVerification === 'listed-not-enforced') {
     return (
-      <div className="mx-6 mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs leading-relaxed text-amber-200 shadow-lg shadow-amber-500/5">
+      <div className="mx-4 mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-200 sm:mx-6">
         <div className="flex items-start gap-3">
           <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-amber-500/20 text-amber-400">
             <AlertTriangleIcon className="h-4 w-4" />
@@ -212,7 +209,7 @@ export function WarningBar({ summary }: { summary: DashboardSummary }) {
             Presence is verified by source IP only. To fully prevent off-site spoofing, verify radios with{' '}
             <code className={code}>npm run bssids</code> and set{' '}
             <code className={code}>&quot;enforceBssid&quot;: true</code> in{' '}
-            <code className={code}>backend/config/office.json</code>.
+            <code className={`${code} !whitespace-normal break-all`}>backend/config/office.json</code>.
           </div>
         </div>
       </div>
@@ -220,7 +217,7 @@ export function WarningBar({ summary }: { summary: DashboardSummary }) {
   }
 
   return (
-    <div className="mx-6 mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs leading-relaxed text-amber-200 shadow-lg shadow-amber-500/5">
+    <div className="mx-4 mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-200 sm:mx-6">
       <div className="flex items-start gap-3">
         <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-amber-500/20 text-amber-400">
           <AlertTriangleIcon className="h-4 w-4" />
@@ -228,7 +225,7 @@ export function WarningBar({ summary }: { summary: DashboardSummary }) {
         <div>
           No office BSSIDs configured — presence is verified by source IP only. Run{' '}
           <code className={code}>npm run bssids</code> and configure radios in{' '}
-          <code className={code}>backend/config/office.json</code>.
+          <code className={`${code} !whitespace-normal break-all`}>backend/config/office.json</code>.
         </div>
       </div>
     </div>

@@ -1,6 +1,5 @@
 'use client';
 
-import { useId } from 'react';
 import type { DashboardSummary } from '@/lib/types';
 
 export type HeroFilter = 'ALL' | 'IN_OFFICE' | 'WORKSTATION' | 'ON_BREAK' | 'ON_LEAVE' | 'LATE' | 'AWAY' | 'FORMER';
@@ -59,7 +58,6 @@ export function OverviewHero({
   onReviewCorrections,
   correctionsOpen = false,
 }: Props) {
-  const gradId = useId();
   const pct = total > 0 ? Math.round((inOffice / total) * 100) : 0;
   const r = 70;
   const c = 2 * Math.PI * r;
@@ -71,122 +69,112 @@ export function OverviewHero({
     value: number;
     hint: string;
     icon: string;
-    from: string;
-    to: string;
+    tone: string;
   }[] = [
-    { filter: 'IN_OFFICE', label: 'In office', value: inOffice, hint: 'Presence verified', icon: Icon.office, from: '#34d399', to: '#059669' },
-    { filter: 'WORKSTATION', label: 'Laptops active', value: laptopsActive, hint: 'Typing / working', icon: Icon.laptop, from: '#22d3ee', to: '#0891b2' },
-    { filter: 'ON_BREAK', label: 'On break', value: onBreak, hint: 'Authorised pause', icon: Icon.coffee, from: '#fbbf24', to: '#f59e0b' },
-    { filter: 'ON_LEAVE', label: 'On leave', value: onLeave, hint: 'Approved coverage', icon: Icon.leave, from: '#a78bfa', to: '#7c3aed' },
-    { filter: 'LATE', label: 'Late / deficit', value: late, hint: 'Policy flagged', icon: Icon.clock, from: '#fb7185', to: '#e11d48' },
-    { filter: 'AWAY', label: 'Away / out', value: away, hint: 'Not in office', icon: Icon.away, from: '#94a3b8', to: '#64748b' },
+    { filter: 'IN_OFFICE', label: 'In office', value: inOffice, hint: 'Presence verified', icon: Icon.office, tone: 'bg-emerald-500/15 text-emerald-300' },
+    { filter: 'WORKSTATION', label: 'Laptops active', value: laptopsActive, hint: 'Typing / working', icon: Icon.laptop, tone: 'bg-sky-500/15 text-sky-300' },
+    { filter: 'ON_BREAK', label: 'On break', value: onBreak, hint: 'Authorised pause', icon: Icon.coffee, tone: 'bg-amber-500/15 text-amber-300' },
+    { filter: 'ON_LEAVE', label: 'On leave', value: onLeave, hint: 'Approved coverage', icon: Icon.leave, tone: 'bg-indigo-500/15 text-indigo-300' },
+    { filter: 'LATE', label: 'Late / deficit', value: late, hint: 'Policy flagged', icon: Icon.clock, tone: 'bg-rose-500/15 text-rose-300' },
+    { filter: 'AWAY', label: 'Away / out', value: away, hint: 'Not in office', icon: Icon.away, tone: 'bg-white/8 text-slate-300' },
     // Separate from every live figure above (and from the presence ring).
-    { filter: 'FORMER', label: 'Former employees', value: summary.stats.formerEmployees ?? 0, hint: 'Employment ended', icon: Icon.away, from: '#64748b', to: '#334155' },
+    { filter: 'FORMER', label: 'Former employees', value: summary.stats.formerEmployees ?? 0, hint: 'Employment ended', icon: Icon.away, tone: 'bg-white/8 text-slate-400' },
   ];
 
   return (
-    <section aria-label="Today at a glance" className="glass-panel rounded-3xl p-5 sm:p-6">
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)] lg:items-center">
+    <section aria-label="Today at a glance" className="glass-panel rounded-3xl p-4 sm:p-5">
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,300px)_minmax(0,1fr)] xl:items-center">
         {/* Greeting + presence ring */}
-        <div className="flex items-center gap-5">
-          <div className="relative h-[164px] w-[164px] shrink-0">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-4 xl:flex-nowrap">
+          <div className="relative h-[132px] w-[132px] shrink-0">
             <svg viewBox="0 0 164 164" className="h-full w-full -rotate-90" aria-hidden="true">
-              <defs>
-                <linearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
-                  <stop offset="0%" style={{ stopColor: 'var(--color-indigo-500)' }} />
-                  <stop offset="60%" style={{ stopColor: 'var(--accent-end)' }} />
-                  <stop offset="100%" style={{ stopColor: 'var(--color-pink-500)' }} />
-                </linearGradient>
-              </defs>
-              <circle cx="82" cy="82" r={r} fill="none" strokeWidth="13" className="stroke-indigo-500/15" />
+              <circle cx="82" cy="82" r={r} fill="none" strokeWidth="12" className="stroke-white/8" />
               <circle
                 cx="82"
                 cy="82"
                 r={r}
                 fill="none"
-                strokeWidth="13"
+                strokeWidth="12"
                 strokeLinecap="round"
-                stroke={`url(#${gradId})`}
                 strokeDasharray={`${dash} ${c}`}
-                className="transition-[stroke-dasharray] duration-700"
+                className="stroke-indigo-400 transition-[stroke-dasharray] duration-500"
               />
             </svg>
             <div className="absolute inset-0 flex flex-col items-center justify-center">
-              <span className="text-[10px] font-extrabold tracking-wider text-slate-500">IN OFFICE</span>
-              <span className="font-mono text-3xl font-bold tracking-tight text-white tnum">
+              <span className="text-[10px] font-medium uppercase tracking-wider text-slate-400">In office</span>
+              <span className="font-mono text-[26px] font-semibold leading-none tracking-tight text-white tnum">
                 {inOffice}
-                <span className="text-lg text-slate-500">/{total}</span>
+                <span className="text-base text-slate-400">/{total}</span>
               </span>
-              <span className="text-xs font-semibold text-slate-400">{pct}% present</span>
+              <span className="mt-1 text-xs text-slate-400">{pct}% present</span>
             </div>
           </div>
 
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-slate-400">{greetingFor(summary.timezone)}</p>
-            <h2 className="mt-0.5 text-2xl font-extrabold tracking-tight text-white">Live workforce</h2>
+          <div className="min-w-0 flex-1 basis-44">
+            <p className="text-sm text-slate-400">{greetingFor(summary.timezone)}</p>
+            <h2 className="mt-0.5 text-xl font-semibold tracking-tight text-white">Live workforce</h2>
             <p className="mt-1 text-xs text-slate-400">
               {summary.currentDate} · {summary.officeConfig.officeName}
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
-              <span className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] font-semibold text-slate-300">
-                Avg worked <span className="font-mono text-white tnum">{summary.stats.averageTimeWorkedToday}</span>
+              <span className="rounded-md border border-white/10 px-2 py-1 text-[11px] text-slate-300">
+                Avg worked <span className="font-mono font-medium text-white tnum">{summary.stats.averageTimeWorkedToday}</span>
               </span>
-              <span className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] font-semibold text-slate-300">
-                Attended <span className="font-mono text-white tnum">{summary.stats.totalAttendeesToday}</span>
+              <span className="rounded-md border border-white/10 px-2 py-1 text-[11px] text-slate-300">
+                Attended <span className="font-mono font-medium text-white tnum">{summary.stats.totalAttendeesToday}</span>
               </span>
             </div>
           </div>
         </div>
 
         {/* KPI tiles — each filters the workforce grid below */}
-        <div className="flex flex-col gap-3">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-            {tiles.map((t) => {
+        <div className="flex min-w-0 flex-col gap-3">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            {tiles.map((t, i) => {
               const active = activeFilter === t.filter;
+              const last = i === tiles.length - 1;
               return (
                 <button
                   key={t.filter}
                   type="button"
                   onClick={() => onFilter(active ? 'ALL' : t.filter)}
                   aria-pressed={active}
-                  className={`group rounded-2xl border p-3.5 text-left transition-all duration-200 cursor-pointer hover:-translate-y-0.5 ${
+                  className={`group min-w-0 rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                    last ? 'col-span-2' : ''
+                  } ${
                     active
-                      ? 'border-indigo-500/60 bg-indigo-500/10 shadow-accent'
-                      : 'border-white/10 bg-white/5 hover:bg-white/8'
+                      ? 'border-indigo-400/70 bg-indigo-500/12'
+                      : 'border-white/10 hover:border-white/20 hover:bg-white/5'
                   }`}
                 >
-                  <span
-                    className="flex h-9 w-9 items-center justify-center rounded-xl text-on-accent"
-                    style={{
-                      backgroundImage: `linear-gradient(135deg, ${t.from}, ${t.to})`,
-                      boxShadow: `0 8px 18px -6px ${t.to}`,
-                    }}
-                  >
-                    <svg className="h-4.5 w-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                      <path strokeLinecap="round" strokeLinejoin="round" d={t.icon} />
-                    </svg>
-                  </span>
-                  <div className="mt-3 font-mono text-2xl font-bold tracking-tight text-white tnum">{t.value}</div>
-                  <div className="mt-0.5 text-xs font-bold text-slate-200">{t.label}</div>
-                  <div className="text-[11px] text-slate-500">{t.hint}</div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-2xl font-semibold leading-none tracking-tight text-white tnum">{t.value}</span>
+                    <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md ${t.tone}`}>
+                      <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+                        <path strokeLinecap="round" strokeLinejoin="round" d={t.icon} />
+                      </svg>
+                    </span>
+                  </div>
+                  <div className="mt-2.5 text-xs font-medium text-slate-100">{t.label}</div>
+                  <div className="text-[11px] leading-snug text-slate-400">{t.hint}</div>
                 </button>
               );
             })}
           </div>
 
           {pendingCorrections > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3">
-              <div className="flex items-center gap-3">
-                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/20 text-amber-400">
-                  <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/20 text-amber-300">
+                  <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
                     <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
                   </svg>
                 </span>
-                <div>
-                  <div className="text-sm font-bold text-amber-300">
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-amber-200">
                     {pendingCorrections} correction request{pendingCorrections > 1 ? 's' : ''} awaiting review
                   </div>
-                  <div className="text-xs text-amber-400/80">Manual time adjustments and missed punches from staff.</div>
+                  <div className="text-xs text-amber-300/80">Manual time adjustments and missed punches from staff.</div>
                 </div>
               </div>
               {onReviewCorrections && (
@@ -194,7 +182,7 @@ export function OverviewHero({
                   type="button"
                   onClick={onReviewCorrections}
                   aria-expanded={correctionsOpen}
-                  className="rounded-xl border border-amber-500/40 bg-amber-500/15 px-3.5 py-1.5 text-xs font-bold text-amber-300 transition hover:bg-amber-500/25 cursor-pointer"
+                  className="min-h-9 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3.5 py-1.5 text-xs font-medium text-amber-200 transition hover:bg-amber-500/25 cursor-pointer"
                 >
                   {correctionsOpen ? 'Hide requests' : 'Review and decide'}
                 </button>

@@ -16,23 +16,23 @@ export const STATUS_META: Record<
 };
 
 const TONE_STYLES: Record<string, string> = {
-  ok: 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 shadow-sm shadow-emerald-500/5',
-  warn: 'bg-amber-500/10 text-amber-400 border border-amber-500/20 shadow-sm shadow-amber-500/5',
-  danger: 'bg-rose-500/10 text-rose-400 border border-rose-500/20 shadow-sm shadow-rose-500/5',
-  accent: 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 shadow-sm shadow-indigo-500/5',
-  info: 'bg-sky-500/10 text-sky-400 border border-sky-500/20 shadow-sm shadow-sky-500/5',
-  muted: 'bg-slate-800/60 text-slate-300 border border-slate-700/50',
-  dim: 'bg-slate-900/40 text-slate-500 border border-slate-800/40',
+  ok: 'bg-emerald-500/12 text-emerald-300 border border-emerald-500/25',
+  warn: 'bg-amber-500/12 text-amber-300 border border-amber-500/25',
+  danger: 'bg-rose-500/12 text-rose-300 border border-rose-500/25',
+  accent: 'bg-indigo-500/14 text-indigo-300 border border-indigo-500/25',
+  info: 'bg-sky-500/12 text-sky-300 border border-sky-500/25',
+  muted: 'bg-white/6 text-slate-300 border border-white/10',
+  dim: 'bg-transparent text-slate-400 border border-white/10',
 };
 
 const TONE_DOTS: Record<string, string> = {
-  ok: 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)] animate-pulse',
-  warn: 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.6)]',
-  danger: 'bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.6)]',
-  accent: 'bg-indigo-400 shadow-[0_0_8px_rgba(129,140,248,0.6)]',
-  info: 'bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.6)]',
+  ok: 'bg-emerald-400',
+  warn: 'bg-amber-400',
+  danger: 'bg-rose-400',
+  accent: 'bg-indigo-400',
+  info: 'bg-sky-400',
   muted: 'bg-slate-400',
-  dim: 'bg-slate-600',
+  dim: 'bg-slate-500',
 };
 
 export function Badge({
@@ -49,14 +49,14 @@ export function Badge({
   children: React.ReactNode;
 }) {
   const sizeClasses = {
-    sm: 'px-2 py-0.5 text-[10px]',
-    md: 'px-2.5 py-1 text-xs',
-    lg: 'px-3 py-1.5 text-xs',
+    sm: 'px-1.5 py-1 text-[11px]',
+    md: 'px-2 py-1.5 text-xs',
+    lg: 'px-2.5 py-2 text-xs',
   }[size];
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full font-medium whitespace-nowrap backdrop-blur-xs transition-colors ${
+      className={`inline-flex items-center gap-1.5 rounded-md font-medium whitespace-nowrap leading-none ${
         TONE_STYLES[tone] ?? TONE_STYLES.muted
       } ${sizeClasses} ${className}`}
     >
@@ -91,17 +91,17 @@ export function Panel({
 }) {
   return (
     <section
-      className={`glass-panel rounded-3xl p-6 transition-all duration-300 min-w-0 ${className}`}
+      className={`glass-panel rounded-3xl p-4 sm:p-5 min-w-0 ${className}`}
     >
-      <header className="mb-5 flex flex-wrap items-center justify-between gap-4 border-b border-white/8 pb-4">
-        <div className="flex items-center gap-3.5">
+      <header className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-white/8 pb-4">
+        <div className="flex min-w-0 items-center gap-3">
           {icon && (
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-accent-gradient text-on-accent shadow-accent">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-500/14 text-indigo-300">
               {icon}
             </div>
           )}
-          <div>
-            <h2 className="text-base font-extrabold tracking-tight text-white flex items-center gap-2">
+          <div className="min-w-0">
+            <h2 className="flex items-center gap-2 text-[15px] font-semibold tracking-tight text-white">
               {title}
             </h2>
             {subtitle && (
@@ -110,9 +110,9 @@ export function Panel({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           {note && (
-            <span className="text-xs text-slate-400 bg-white/5 px-2.5 py-1 rounded-lg border border-white/8">
+            <span className="text-xs text-slate-300 bg-white/5 px-2 py-1 rounded-md border border-white/8">
               {note}
             </span>
           )}
@@ -137,27 +137,27 @@ export function Button({
   icon?: React.ReactNode;
 }) {
   const base =
-    'relative inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none cursor-pointer';
+    'relative inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors duration-150 active:translate-y-px disabled:opacity-45 disabled:cursor-not-allowed disabled:pointer-events-none cursor-pointer';
 
   const sizeClasses = {
-    sm: 'rounded-lg px-2.5 py-1.5 text-xs',
-    md: 'rounded-xl px-3.5 py-2 text-xs',
-    lg: 'rounded-xl px-5 py-2.5 text-sm',
+    sm: 'min-h-8 rounded-md px-2.5 py-1.5 text-xs',
+    md: 'min-h-9 rounded-lg px-3.5 py-2 text-[13px]',
+    lg: 'min-h-11 rounded-lg px-5 py-2.5 text-sm',
   }[size];
 
   const variants = {
     primary:
-      'bg-emerald-500 hover:bg-emerald-400 text-on-bright shadow-lg shadow-emerald-500/20 font-bold border border-emerald-400/30',
+      'bg-accent-gradient text-on-accent font-semibold border border-transparent hover:brightness-110',
     accent:
-      'bg-accent-gradient text-on-accent shadow-accent font-bold border border-white/10 hover:brightness-110',
+      'bg-accent-gradient text-on-accent font-semibold border border-transparent hover:brightness-110',
     success:
-      'bg-emerald-600 hover:bg-emerald-500 text-on-accent shadow-lg shadow-emerald-600/20 border border-emerald-500/30',
+      'bg-emerald-700 hover:bg-emerald-600 text-on-accent border border-transparent',
     secondary:
-      'bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 hover:border-white/20 shadow-sm hover:text-white backdrop-blur-md',
+      'bg-white/5 hover:bg-white/10 text-slate-200 border border-white/14 hover:text-white',
     ghost:
-      'bg-transparent hover:bg-white/5 text-slate-400 hover:text-slate-100 border border-transparent hover:border-white/8',
+      'bg-transparent hover:bg-white/6 text-slate-300 hover:text-white border border-transparent',
     danger:
-      'bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 hover:border-rose-500/50 shadow-sm shadow-rose-500/5',
+      'bg-rose-500/10 hover:bg-rose-500/18 text-rose-300 border border-rose-500/30',
   }[variant];
 
   return (
@@ -176,14 +176,14 @@ export function Input({
   return (
     <div className="relative flex items-center min-w-0 w-full">
       {icon && (
-        <span className="absolute left-3.5 text-slate-500 pointer-events-none">
+        <span className="absolute left-3 text-slate-400 pointer-events-none">
           {icon}
         </span>
       )}
       <input
         {...props}
-        className={`w-full rounded-xl border border-white/10 bg-slate-900/70 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-indigo-500/70 focus:bg-slate-900 focus:outline-none focus:ring-4 focus:ring-indigo-500/15 transition-all ${
-          icon ? 'pl-10' : ''
+        className={`min-h-10 w-full rounded-lg border border-white/16 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 hover:border-white/24 focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-400/40 transition-colors ${
+          icon ? 'pl-9' : ''
         } ${className}`}
       />
     </div>
@@ -204,17 +204,17 @@ export function Empty({
   children?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/8 bg-slate-900/20 py-12 px-4 text-center">
-      <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-800/60 border border-white/5 text-slate-400 mb-3 shadow-inner">
+    <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-white/12 py-10 px-4 text-center">
+      <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-white/5 border border-white/10 text-slate-400 mb-3">
         {icon ?? (
           <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" />
           </svg>
         )}
       </div>
-      <h3 className="text-sm font-semibold text-slate-300">{title}</h3>
+      <h3 className="text-sm font-semibold text-slate-200">{title}</h3>
       {description && (
-        <p className="mt-1 max-w-sm text-xs text-slate-500">{description}</p>
+        <p className="mt-1 max-w-sm text-xs text-slate-400">{description}</p>
       )}
       {children}
       {action && <div className="mt-4">{action}</div>}

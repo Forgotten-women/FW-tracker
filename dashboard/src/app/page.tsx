@@ -264,9 +264,9 @@ export default function DashboardPage() {
   if (unlocked === undefined) {
     return (
       <div className="grid min-h-screen place-items-center bg-transparent text-sm text-slate-400">
-        <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-slate-900/80 p-6 shadow-2xl backdrop-blur-xl">
-          <div className="h-5 w-5 animate-spin rounded-full border-2 border-indigo-500 border-t-transparent" />
-          <span className="font-semibold text-slate-200">Authenticating HR Dashboard…</span>
+        <div className="glass-panel flex items-center gap-3 rounded-xl p-5">
+          <div className="h-5 w-5 animate-spin rounded-full border-2 border-indigo-400 border-t-transparent" />
+          <span className="font-medium text-slate-200">Authenticating HR Dashboard…</span>
         </div>
       </div>
     );
@@ -397,8 +397,8 @@ export default function DashboardPage() {
 
   return (
     <div className="min-h-screen bg-transparent text-slate-100">
-      {/* Floating header + tab bar (glass, sticky) */}
-      <div className="sticky top-0 z-40 flex flex-col gap-2 px-4 pt-3 pb-2 sm:px-6">
+      {/* Sticky app bar: header + section tabs on one solid surface */}
+      <div className="z-40 border-b border-white/10 bg-slate-950 md:sticky md:top-0">
         <Header
           summary={summary}
           connection={connection}
@@ -408,9 +408,9 @@ export default function DashboardPage() {
           onOpenNotifications={() => setNotificationDrawerOpen(true)}
         />
 
-        <nav aria-label="Dashboard sections" className="glass-panel rounded-2xl p-1.5">
-          <div className="flex items-center justify-between gap-3 overflow-x-auto">
-            <div className="flex items-center gap-1">
+        <nav aria-label="Dashboard sections" className="px-2 sm:px-4">
+          <div className="scroll-fade-x flex items-stretch justify-between gap-3 overflow-x-auto">
+            <div className="flex items-stretch gap-0.5 px-2">
               {visibleTabs.map((tab) => {
                 const isActive = activeTab === tab.id;
                 return (
@@ -419,20 +419,16 @@ export default function DashboardPage() {
                     type="button"
                     onClick={() => setActiveTab(tab.id)}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`relative flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold tracking-tight transition-all duration-200 cursor-pointer ${
+                    className={`relative flex min-h-11 shrink-0 items-center gap-2 rounded-t-lg border-b-2 px-3 py-2.5 text-[13px] font-medium transition-colors cursor-pointer ${
                       isActive
-                        ? 'bg-accent-gradient text-on-accent shadow-accent'
-                        : 'text-slate-400 hover:bg-white/5 hover:text-slate-100'
+                        ? 'border-indigo-400 text-white'
+                        : 'border-transparent text-slate-400 hover:bg-white/5 hover:text-slate-100'
                     }`}
                   >
-                    <span className="shrink-0">{tab.icon}</span>
+                    <span className={`shrink-0 ${isActive ? 'text-indigo-300' : ''}`}>{tab.icon}</span>
                     <span className="whitespace-nowrap">{tab.label}</span>
                     {tab.badge !== undefined && tab.badge > 0 && (
-                      <span
-                        className={`ml-0.5 rounded-full px-1.5 py-0.5 text-[9px] font-black ${
-                          isActive ? 'bg-on-accent/25 text-on-accent' : 'bg-rose-500 text-on-accent'
-                        }`}
-                      >
+                      <span className="ml-0.5 rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-on-accent">
                         {tab.badge}
                       </span>
                     )}
@@ -441,8 +437,8 @@ export default function DashboardPage() {
               })}
             </div>
 
-            <span className="hidden shrink-0 items-center gap-1.5 rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-400 border border-emerald-500/20 xl:inline-flex">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="hidden shrink-0 items-center gap-1.5 self-center whitespace-nowrap rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-300 2xl:inline-flex">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
               Office beacon active
             </span>
           </div>
@@ -452,7 +448,7 @@ export default function DashboardPage() {
       {summary && <WarningBar summary={summary} />}
 
       {error && (
-        <div className="mx-6 mt-4 flex items-center gap-3 rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-300 shadow-lg shadow-rose-500/5">
+        <div role="alert" className="mx-4 mt-4 flex items-start gap-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-300 sm:mx-6">
           <svg className="h-4 w-4 shrink-0 text-rose-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
@@ -460,16 +456,16 @@ export default function DashboardPage() {
         </div>
       )}
 
-      <main className="px-4 pb-12 pt-4 sm:px-6">
+      <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[1800px] px-4 pb-12 pt-5 outline-none sm:px-6">
         {canOverview && !summary ? (
           <div className="flex h-64 flex-col items-center justify-center gap-3">
-            <div className="h-8 w-8 animate-spin rounded-full border-2 border-indigo-500 border-t-transparent" />
+            <div className="h-7 w-7 animate-spin rounded-full border-2 border-indigo-400 border-t-transparent" />
             <p className="text-sm font-medium text-slate-400">Synchronizing workforce intelligence…</p>
           </div>
         ) : (
           <>
             {activeLevel === 'view' && activeTab !== 'access' && (
-              <div role="note" className="mb-4 flex items-center gap-2.5 rounded-2xl border border-sky-500/30 bg-sky-500/10 px-4 py-2.5 text-xs text-sky-100">
+              <div role="note" className="mb-4 flex items-center gap-2.5 rounded-lg border border-sky-500/30 bg-sky-500/10 px-4 py-2.5 text-xs text-sky-100">
                 <svg className="h-4 w-4 shrink-0 text-sky-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
                 </svg>

@@ -188,22 +188,22 @@ export function ComplaintsManagementPanel() {
           <div className="mt-1 text-2xl font-black text-white">{totalCount}</div>
         </div>
 
-        <div className="glass-panel rounded-2xl p-4 border border-purple-500/20 bg-purple-500/5">
+        <div className="glass-panel rounded-2xl p-4">
           <div className="text-[11px] font-medium text-purple-400">New Submitted</div>
           <div className="mt-1 text-2xl font-black text-purple-300">{submittedCount}</div>
         </div>
 
-        <div className="glass-panel rounded-2xl p-4 border border-amber-500/20 bg-amber-500/5">
+        <div className="glass-panel rounded-2xl p-4">
           <div className="text-[11px] font-medium text-amber-400">Under Review</div>
           <div className="mt-1 text-2xl font-black text-amber-300">{underReviewCount}</div>
         </div>
 
-        <div className="glass-panel rounded-2xl p-4 border border-sky-500/20 bg-sky-500/5">
+        <div className="glass-panel rounded-2xl p-4">
           <div className="text-[11px] font-medium text-sky-400">In Progress</div>
           <div className="mt-1 text-2xl font-black text-sky-300">{inProgressCount}</div>
         </div>
 
-        <div className="glass-panel rounded-2xl p-4 border border-emerald-500/20 bg-emerald-500/5">
+        <div className="glass-panel rounded-2xl p-4">
           <div className="text-[11px] font-medium text-emerald-400">Resolved / Closed</div>
           <div className="mt-1 text-2xl font-black text-emerald-300">{resolvedCount}</div>
         </div>

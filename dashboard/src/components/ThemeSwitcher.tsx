@@ -9,11 +9,11 @@ const MODE_KEY = 'ot-theme';
 const ACCENT_KEY = 'ot-accent';
 
 const ACCENTS: { id: Accent; label: string; from: string; to: string }[] = [
-  { id: 'indigo', label: 'Indigo', from: '#6366f1', to: '#8b5cf6' },
-  { id: 'teal', label: 'Teal', from: '#14b8a6', to: '#06b6d4' },
-  { id: 'rose', label: 'Rose', from: '#f43f5e', to: '#ec4899' },
-  { id: 'amber', label: 'Amber', from: '#f59e0b', to: '#f97316' },
-  { id: 'sky', label: 'Sky', from: '#0ea5e9', to: '#6366f1' },
+  { id: 'indigo', label: 'Cobalt', from: '#3b6fd8', to: '#3b6fd8' },
+  { id: 'teal', label: 'Teal', from: '#14b8a6', to: '#14b8a6' },
+  { id: 'rose', label: 'Rose', from: '#f43f5e', to: '#f43f5e' },
+  { id: 'amber', label: 'Amber', from: '#f59e0b', to: '#f59e0b' },
+  { id: 'sky', label: 'Sky', from: '#0ea5e9', to: '#0ea5e9' },
 ];
 
 function readMode(): Mode {
@@ -170,7 +170,7 @@ export function ThemeSwitcher() {
         aria-expanded={open}
         aria-label="Appearance"
         title="Appearance"
-        className="flex h-10 w-10 items-center justify-center rounded-xl glass-panel text-slate-200 transition hover:text-white active:scale-95 cursor-pointer"
+        className="flex h-10 w-10 items-center justify-center rounded-lg border border-white/12 text-slate-200 transition-colors hover:bg-white/8 hover:text-white cursor-pointer"
       >
         {resolved === 'light' ? <SunIcon /> : <MoonIcon />}
       </button>
@@ -179,12 +179,12 @@ export function ThemeSwitcher() {
         <div
           role="dialog"
           aria-label="Appearance"
-          className="glass-panel-elevated absolute right-0 top-12 z-50 w-72 rounded-2xl p-4 animate-fade-in"
+          className="glass-panel-elevated absolute right-0 top-12 z-50 w-72 max-w-[calc(100vw-2rem)] rounded-xl p-4 animate-fade-in"
         >
           <div className="text-sm font-bold text-white">Appearance</div>
           <p className="mt-0.5 text-xs text-slate-400">Saved on this browser.</p>
 
-          <div className="mt-3 grid grid-cols-3 gap-1.5 rounded-xl border border-white/10 bg-white/5 p-1">
+          <div className="mt-3 grid grid-cols-3 gap-1.5 rounded-lg border border-white/10 bg-white/5 p-1">
             {modes.map((m) => {
               const active = mode === m.id;
               return (
@@ -193,9 +193,9 @@ export function ThemeSwitcher() {
                   type="button"
                   onClick={() => chooseMode(m.id)}
                   aria-pressed={active}
-                  className={`flex flex-col items-center gap-1 rounded-lg py-2 text-[11px] font-bold transition cursor-pointer ${
+                  className={`flex min-h-11 flex-col items-center justify-center gap-1 rounded-md py-2 text-[11px] font-medium transition cursor-pointer ${
                     active
-                      ? 'bg-accent-gradient text-on-accent shadow-accent'
+                      ? 'bg-accent-gradient text-on-accent'
                       : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'
                   }`}
                 >
@@ -218,11 +218,11 @@ export function ThemeSwitcher() {
                   aria-label={`${a.label} accent`}
                   aria-pressed={active}
                   title={a.label}
-                  className={`flex h-9 w-9 items-center justify-center rounded-full border-2 border-slate-950 transition cursor-pointer ${
+                  className={`flex h-9 w-9 items-center justify-center rounded-full border-2 border-slate-900 transition cursor-pointer ${
                     active ? 'ring-2 ring-offset-0 scale-105' : 'hover:scale-105'
                   }`}
                   style={{
-                    backgroundImage: `linear-gradient(135deg, ${a.from}, ${a.to})`,
+                    backgroundColor: a.from,
                     ...(active ? { boxShadow: `0 0 0 2px ${a.from}` } : {}),
                   }}
                 >

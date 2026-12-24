@@ -626,25 +626,25 @@ export function WorkstationsPanel({
 
       {/* Top Metrics */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="glass-panel rounded-2xl p-4 border border-emerald-500/20 bg-emerald-500/5">
+        <div className="glass-panel rounded-2xl p-4">
           <div className="text-xs font-semibold uppercase tracking-wider text-emerald-400">Active Workstations</div>
           <div className="mt-2 text-2xl font-bold text-white">{activeCount}</div>
           <div className="mt-1 text-[11px] text-slate-400">Currently active & typing</div>
         </div>
 
-        <div className="glass-panel rounded-2xl p-4 border border-teal-500/20 bg-teal-500/5">
+        <div className="glass-panel rounded-2xl p-4">
           <div className="text-xs font-semibold uppercase tracking-wider text-teal-400">In Office (Verified)</div>
           <div className="mt-2 text-2xl font-bold text-white">{inOfficeCount}</div>
           <div className="mt-1 text-[11px] text-slate-400">Connected to Office Wi-Fi</div>
         </div>
 
-        <div className="glass-panel rounded-2xl p-4 border border-amber-500/20 bg-amber-500/5">
+        <div className="glass-panel rounded-2xl p-4">
           <div className="text-xs font-semibold uppercase tracking-wider text-amber-400">Break / Idle / Away</div>
           <div className="mt-2 text-2xl font-bold text-white">{breakCount}</div>
           <div className="mt-1 text-[11px] text-slate-400">Paused or locked screen</div>
         </div>
 
-        <div className="glass-panel rounded-2xl p-4 border border-indigo-500/20 bg-indigo-500/5">
+        <div className="glass-panel rounded-2xl p-4">
           <div className="text-xs font-semibold uppercase tracking-wider text-indigo-400">Apps & Domains Today</div>
           <div className="mt-2 text-2xl font-bold text-white">{totalAppsTracked} <span className="text-sm font-mono text-cyan-300">/ {totalDomainsTracked} sites</span></div>
           <div className="mt-1 text-[11px] text-slate-400">Software & domain-level logs</div>
@@ -1192,7 +1192,7 @@ export function WorkstationsPanel({
       {/* Tab: Employee App Activity Backlog */}
       {activeTab === 'app_backlog' && (
         <div className="space-y-4">
-          <div className="glass-panel rounded-2xl p-4 border border-teal-500/20 bg-teal-500/5">
+          <div className="glass-panel rounded-2xl p-4">
             <div className="flex items-start gap-3">
               <FoldersIcon className="h-5 w-5 shrink-0" />
               <div>
@@ -1258,7 +1258,7 @@ export function WorkstationsPanel({
                   <div className="text-xs text-slate-400 font-semibold uppercase">Employee</div>
                   <div className="mt-1 text-base font-bold text-white">{backlogData.employee.name}</div>
                 </div>
-                <div className="glass-panel rounded-2xl p-4 border border-teal-500/20 bg-teal-500/5">
+                <div className="glass-panel rounded-2xl p-4">
                   <div className="text-xs text-teal-400 font-semibold uppercase">Total Active Time</div>
                   <div className="mt-1 text-2xl font-extrabold text-white">{formatAppDuration(backlogData.totalActiveSeconds)}</div>
                 </div>

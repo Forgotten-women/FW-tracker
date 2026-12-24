@@ -613,10 +613,10 @@ export function EmployeeDetailDrawer({ employee, onClose, onOpenPairing, onRefre
       />
 
       {/* Slide-over Drawer Panel */}
-      <div className="fixed inset-y-0 right-0 flex max-w-full pl-6 pointer-events-none">
-        <div className="w-screen max-w-2xl pointer-events-auto bg-sheet border-l border-white/10 shadow-2xl flex flex-col animate-slide-in-right">
+      <div className="fixed inset-y-0 right-0 flex w-full max-w-2xl pointer-events-none sm:pl-6">
+        <div className="w-full pointer-events-auto bg-sheet border-l border-white/10 shadow-2xl flex flex-col animate-slide-in-right">
           {/* Top Bar / Header */}
-          <div className="flex items-center justify-between border-b border-white/8 px-6 py-4 bg-slate-950/60 backdrop-blur-xl">
+          <div className="flex items-center justify-between border-b border-white/8 px-4 py-3 sm:px-6 bg-slate-950">
             <div className="flex items-center gap-2">
               <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
               <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
@@ -626,7 +626,7 @@ export function EmployeeDetailDrawer({ employee, onClose, onOpenPairing, onRefre
             <button
               onClick={handleCloseDrawer}
               type="button"
-              className="rounded-xl border border-white/10 bg-slate-900/80 p-1.5 text-slate-400 hover:bg-white/10 hover:text-white transition cursor-pointer"
+              className="flex h-10 w-10 items-center justify-center rounded-lg border border-white/12 text-slate-300 hover:bg-white/10 hover:text-white transition cursor-pointer"
               title="Close (Esc)"
             >
               <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -636,15 +636,15 @@ export function EmployeeDetailDrawer({ employee, onClose, onOpenPairing, onRefre
           </div>
 
           {/* Drawer Body */}
-          <div className="flex-1 overflow-y-auto p-6 space-y-6">
+          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
             {/* Employee Hero Card */}
             <div className="glass-panel-elevated rounded-2xl p-5 relative overflow-hidden border border-white/12">
               {/* Subtle ambient accent glow */}
               <div className="absolute top-0 right-0 -mr-16 -mt-16 h-48 w-48 rounded-full bg-indigo-500/10 blur-3xl pointer-events-none" />
 
               {/* Top Section: Identity & Status Badge */}
-              <div className="flex items-start justify-between gap-4">
-                <div className="flex items-center gap-4 min-w-0 flex-1">
+              <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+                <div className="flex items-center gap-4 min-w-0 flex-1 basis-60">
                   <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-600 via-indigo-700 to-slate-900 border border-indigo-400/30 text-lg font-black text-on-accent shadow-xl shadow-indigo-950/50">
                     {initials}
                   </div>
@@ -1755,7 +1755,7 @@ export function EmployeeDetailDrawer({ employee, onClose, onOpenPairing, onRefre
             {activeTab === 'schedule' && (
               <div className="space-y-6">
                 {/* HR Control Notice */}
-                <div className="glass-panel rounded-2xl p-5 border border-amber-500/30 bg-amber-500/5 relative overflow-hidden">
+                <div className="glass-panel rounded-2xl p-5 relative overflow-hidden">
                   <div className="flex items-start gap-3">
                     <div className="p-2 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/30 shrink-0">
                       <LockIcon className="h-5 w-5" />

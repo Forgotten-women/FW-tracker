@@ -349,7 +349,7 @@ export function WarningBoard() {
       title="Warning & Disciplinary Board (Spec 9, 10 & 21)"
       note="Lateness monitoring, unauthorised absence review, and formal escalation lifecycle"
       actions={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant={activeTab === 'triage' ? 'primary' : 'ghost'}
             onClick={() => setActiveTab('triage')}
